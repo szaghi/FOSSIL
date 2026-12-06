@@ -41,9 +41,7 @@
   --vp-custom-block-tip-border: transparent;
   --vp-custom-block-tip-bg: rgba(138, 90, 51, 0.1);
 
-  --vp-font-family-base: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --vp-font-family-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  --fossil-font-display: 'Shippori Mincho', 'Hiragino Mincho ProN', serif;
+  --fossil-font-display: var(--sumi-font-display);
 }
 
 .dark {
@@ -66,13 +64,13 @@
   --vp-custom-block-tip-bg: rgba(226, 194, 155, 0.1);
 }
 
-/* the project name in the hero and the nav: Shippori Mincho 800, tracked wide, in capitals */
+/* the project name in the hero and the nav: IBM Plex Sans 560, in capitals */
 .VPHero .name,
 .VPHero .name .clip,
 .VPNavBarTitle .title {
   font-family: var(--fossil-font-display);
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-weight: var(--sumi-font-display-weight);
+  letter-spacing: var(--sumi-font-display-tracking);
 }
 .VPHero .name .clip {
   background: none;
