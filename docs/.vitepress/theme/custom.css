@@ -171,7 +171,7 @@ button:focus-visible,
   height: auto;
 }
 
-/* The landing gallery (scripts/gallery.py writes it, issue #47): one figure per feature card. */
+/* The landing gallery (scripts/gallery.py writes it, issue #47): the figures of the feature cards. */
 .fossil-gallery-caption {
   text-align: center;
   font-size: 0.9rem;

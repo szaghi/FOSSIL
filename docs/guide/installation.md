@@ -164,3 +164,34 @@ fpm build --profile release
 fpm resolves the dependencies declared in `fpm.toml`; no `fobis fetch` is needed.
 
 FOSSIL ships no CMake or Make build files.
+
+## Use FOSSIL in your project
+
+As a FoBiS dependency, in the `fobos` of your project: FOSSIL's own dependencies first (`fobis fetch` is not
+transitive), every one on its default branch:
+
+```ini
+[dependencies]
+deps_dir   = src/third_party
+BeFoR64    = https://github.com/szaghi/BeFoR64 :: branch=master
+FACE       = https://github.com/szaghi/FACE :: branch=master
+FLAP       = https://github.com/szaghi/FLAP :: branch=master
+FoXy       = https://github.com/szaghi/FoXy :: branch=master
+PENF       = https://github.com/szaghi/PENF :: branch=master
+StringiFor = https://github.com/szaghi/StringiFor :: branch=master
+VTKFortran = https://github.com/szaghi/VTKFortran :: branch=master
+VecFor     = https://github.com/szaghi/VecFor :: branch=master
+FOSSIL     = https://github.com/szaghi/FOSSIL :: branch=master
+```
+
+```bash
+fobis fetch              # fetch and build the dependencies
+fobis fetch --update     # re-fetch and rebuild them
+```
+
+As an fpm dependency, in your `fpm.toml` (fpm resolves FOSSIL's dependencies from its own `fpm.toml`):
+
+```toml
+[dependencies]
+FOSSIL = { git = "https://github.com/szaghi/FOSSIL", branch = "master" }
+```
