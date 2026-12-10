@@ -4,6 +4,73 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.3.1] — 2026-12-10
+### Added
+- **ib**: Probes and image points on the device, several probes per point
+
+- **ghost**: Ghost points of a finite-difference wall closure
+
+- **curvature**: Shape operator at the foot for wall closures
+
+- **ib**: The closure table of a finite-difference wall closure
+
+- **ib**: Posed closure table on a refitted tree, faster device ILW
+
+- **loads**: Load samples of the wall integrals, host and device
+
+- **loads**: Force and moment of the solver's p and tau at the load samples
+
+- **cut**: Labelled wall terms of the 3-D cut cells on the device
+
+- **loads**: Wall fields at the closure feet and samples, and back
+
+- **loads**: Force and moment from the cut cells' wall terms
+
+- **closure**: The closure table of several bodies
+
+- **loads**: The load samples of several bodies
+
+- **cut**: Cut cells of several posed bodies
+
+- **swept**: Gauss path of the swept geometry of several bodies
+
+- **install**: The one-line installer
+
+
+### Documentation
+- Robustness follow-ups of roadmap #92 WP5
+
+- **og**: Add the Open Graph card and meta tags of the documentation site
+
+- **fonts**: The family's fonts, IBM Plex Sans and IBM Plex Mono, self-hosted
+
+- **og**: The Open Graph card in the family's fonts
+
+- **landing**: The family's common landing elements
+
+
+### Fixed
+- **decimate**: Certify max_error on every collapse
+
+- **remesh**: Move crease vertices along their straight feature runs
+
+- **boolean**: Split crossing cuts made by coplanar partners
+
+- **bench**: Separate the closure and cut-cell bodies counters of the distance bench
+
+- **cut**: Keep the host region sum of links_resolve in order under nvfortran
+
+- **fpm**: The library is src/lib
+
+- **lib**: Remove the four final subroutines, impure inside pure destroy
+
+
+### Performance
+- **predicates**: Compare a coordinate fixed by its construction directly
+
+- **body**: Seed each leaf pair and stop at contact in body_distance
+
+
 ## [3.3.0] — 2026-11-15
 ### Added
 - **swept**: An honest Gauss error estimate and an opt-in exact refinement
