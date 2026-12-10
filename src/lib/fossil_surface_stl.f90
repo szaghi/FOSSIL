@@ -344,9 +344,6 @@ type :: surface_stl_object
       procedure, pass(self) :: smallest_edge_len               !< Return the smallest edge length.
       procedure, pass(self) :: statistics                      !< Return STL statistics.
       procedure, pass(self) :: translate                       !< Translate facet given vectorial delta.
-      ! finaliser — releases facet(:) and nested allocatables (aabb%node, facet_*_de%id)
-      ! when the instance goes out of scope or is wrapped in an array container.
-      final :: surface_stl_finalize
       ! private methods
       procedure, pass(self), private :: compute_facets_disconnected !< Compute facets with disconnected edges.
       procedure, pass(self), private :: mirror_by_normal            !< Mirror facets given normal of mirroring plane.
@@ -7005,18 +7002,6 @@ contains
       endif
    endif
    endsubroutine translate
-
-   ! finaliser
-   subroutine surface_stl_finalize(self)
-   !< Release facet(:) and reset state.
-   !<
-   !< Nested components (aabb%node, facet_*_de%id, per-facet allocatables) have their
-   !< own finalisers / `=` semantics; releasing facet(:) here cascades correctly.
-   type(surface_stl_object), intent(inout) :: self !< Surface.
-
-   if (allocated(self%facet)) deallocate(self%facet)
-   self%facets_number = 0
-   endsubroutine surface_stl_finalize
 
    ! private methods
    pure subroutine compute_facets_disconnected(self)

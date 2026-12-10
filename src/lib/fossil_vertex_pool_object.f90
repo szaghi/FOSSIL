@@ -69,7 +69,6 @@ type :: vertex_pool_object
       procedure, pass(self) :: facets_at       !< k-th (facet_id, local_v) pair referencing pool vertex vid.
       procedure, pass(self) :: get_is_initialized
       procedure, pass(self) :: destroy
-      final :: finalize
 endtype vertex_pool_object
 
 contains
@@ -577,15 +576,6 @@ contains
    self%n_facets       = 0_I4P
    self%is_initialized = .false.
    endsubroutine destroy
-
-   subroutine finalize(self)
-   !< Finaliser. `class` not allowed on `final`; takes `type`.
-   type(vertex_pool_object), intent(inout) :: self
-   if (allocated(self%coord_))        deallocate(self%coord_)
-   if (allocated(self%facet_to_pool)) deallocate(self%facet_to_pool)
-   if (allocated(self%at_offset))     deallocate(self%at_offset)
-   if (allocated(self%at_pairs))      deallocate(self%at_pairs)
-   endsubroutine finalize
 
    ! ---- internal helpers ----
 

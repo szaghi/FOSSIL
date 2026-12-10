@@ -220,8 +220,6 @@ type :: aabb_tree_object
       ! operators
       generic :: assignment(=) => aabb_tree_assign_aabb_tree      !< Overload `=`.
       procedure, pass(lhs), private :: aabb_tree_assign_aabb_tree !< Operator `=`.
-      ! finaliser (releases node array even when wrapped in arrays-of-trees)
-      final :: aabb_tree_finalize
       ! private methods
       procedure, pass(self), private :: build_bvh_sah                 !< Build a SAH BVH over the given facet list.
       procedure, pass(self), private :: build_distance_payload        !< Flatten BVH leaf facets into the contiguous distance SoA (issue #19 §B1).
@@ -361,17 +359,6 @@ contains
 
    self%use_index = use_index
    endsubroutine set_use_index
-
-   ! finaliser
-   subroutine aabb_tree_finalize(self)
-   !< Release node storage and reset state.
-   type(aabb_tree_object), intent(inout) :: self !< AABB tree.
-
-   if (allocated(self%node))    deallocate(self%node)
-   if (allocated(self%payload)) deallocate(self%payload)
-   self%nodes_number   = 0
-   self%is_initialized = .false.
-   endsubroutine aabb_tree_finalize
 
    ! public methods
    pure subroutine compute_vertices_nearby(self, facet, tolerance_to_be_nearby)
