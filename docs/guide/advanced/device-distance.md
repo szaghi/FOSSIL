@@ -502,3 +502,17 @@ times include point transfers and returning results, with a warm-up and
 a wait before stopping the clock. Comparing unsigned with FWN estimates
 the added classification cost. The pseudo-normal sign uses the nearest
 element and cannot be timed as an independent traversal.
+
+The [closed distance band](./ib-queries#restricting-geometry-to-a-distance-band)
+has the same semantics on the device. Call `enter_device` first as usual.
+The batch wrappers still transfer dense arrays. Backend 3 times the
+resident kernel separately, with input and output arrays already mapped.
+
+Each `band` record contains layout, backend, sign mode, output set, radius
+index, number beyond, unrestricted and clipped median seconds, median
+paired saving, twice its median absolute deviation and speedup. Seven
+pairs alternate execution order. Indices 1–4 use 1%, 5%, 10% and 25% of
+the largest box extent. Index 5 uses the maximum extension reach in body
+units. For pseudo-normal output set 2 this last pair includes the second
+host query on the selected solid points. Compare the saving with its
+spread before interpreting a small difference.

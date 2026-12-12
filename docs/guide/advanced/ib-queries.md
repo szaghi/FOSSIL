@@ -380,3 +380,49 @@ The log reports solid points within reach, deeper solid points and
 exterior points separately. It also counts disagreements between the
 pseudo-normal and fast winding classifications. These synthetic blocks
 exercise the selection rule independently of the flow solver.
+
+## Restricting geometry to a distance band
+
+Both `query_many` and `query_many_device` accept the trailing optional
+arguments `max_distance` (finite, strictly positive, in geometry units)
+and `beyond(:)` (one logical per point). A bad radius or mask length gives
+`STATUS_INVALID_INPUT`. With no radius the mask is false. An empty host
+geometry retains its empty distance and is distinct from a band miss.
+
+The band is closed. When the unrestricted distance has magnitude exactly
+equal to the radius, all requested outputs are valid, including any
+second foot found within the usual ambiguity tolerance. Beyond the band,
+the magnitude is clipped to the radius and the requested sign is preserved.
+The mask distinguishes these cases even though the magnitudes coincide.
+
+| Output beyond the band | Returned value |
+|---|---|
+| `beyond` | `.true.` |
+| Closest and second foot | Input point in the caller's frame |
+| Facet, segment, vertex, feature, feature index, body, patch | 0 |
+| Normal, curvatures, principal directions | Zero |
+| `ambiguous` | `.false.` |
+| `feature_distances` | `huge(1._R8P)` |
+
+For example, let `reach(:)` contain the world-space extension distance of
+each cell and `scale` be the positive world length per body unit. For a
+nonempty batch with positive reach, the following selection keeps only
+solid cells that require a second query.
+
+```fortran
+call surface%query_many(points, d, closest_points=foot, normals=normal, &
+                        max_distance=maxval(reach)/scale, beyond=far)
+selected = .not. far .and. d < 0._R8P .and. -scale*d <= reach
+```
+
+Group blocks by refinement level for tighter bounds. Include a rounding
+margin when converting a world threshold to body units if division and
+the final multiplication can round in opposite directions. A mask check
+is essential because a deep solid cell may otherwise appear exactly at
+the inclusive threshold.
+
+Unsigned and winding-number queries can prune the nearest-element
+search. The latter still evaluates the winding number on misses.
+The default pseudo-normal sign depends on the winning element, so it
+keeps one full nearest search. It can still skip work such as feature,
+curvature and second-foot evaluation. The band never switches classifiers.

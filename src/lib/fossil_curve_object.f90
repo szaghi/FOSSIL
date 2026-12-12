@@ -47,12 +47,13 @@ use fossil_thickness,          only : THICKNESS_RAY, THICKNESS_MEDIAL, THICKNESS
 use fossil_deviation,          only : deviation_evaluator_2d_t, deviation_sampled_2d, deviation_certified_2d, &
                                      DEV_STATUS_OK, DEV_STATUS_BAD_INPUT
 use fossil_segment_bvh,        only : segment_bvh, FEATURE_VERTEX_START, FEATURE_VERTEX_END, segment_point_distance2, &
-                                     segment_closest_oac, segment_winding_number_oac
+                                     segment_closest_oac, segment_winding_number_oac, box_d2_oac
 use fossil_surface_stl_object, only : STATUS_OK, STATUS_INVALID_INPUT, STATUS_FILE_NOT_FOUND, STATUS_FILE_OPEN_FAIL, &
                                      SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 use penf,                      only : I4P, R8P
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
 
+use fossil_query_band, only : query_band_ok, search_limit2
 implicit none
 private
 public :: curve_object, first_impact_2d
@@ -1927,7 +1928,7 @@ contains
    recursive subroutine query_many(self, points, distances, closest_points, segments, vertices, normals, bodies, is_signed, &
                                    sign_algorithm, ambiguous, second_foot_points, rel_tolerance, foot_tolerance, status, pose, &
                                    curvatures, feature_distances, feature_angle, patches, principal_curvatures, &
-                                   principal_directions)
+                                   principal_directions, max_distance, beyond)
    !< Batched rich query (issue #37), CPU, OpenMP over the points: distance (signed by default),
    !< closest point, closest segment, closest vertex (0 in a segment interior), pseudo-normal of the
    !< closest feature (segment normal or vertex bisector), body. Every output after `distances` is
@@ -1976,18 +1977,37 @@ contains
    integer(I4P)                               :: sg, vx, b, i, n    !< Per-point outputs, counters.
    logical                                    :: signed_, fwn       !< Resolved options.
 
+   real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
+   logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   real(R8P) :: radius, limit2
+   logical, allocatable :: far(:)
+   integer(I4P), allocatable :: winners(:)
+
+   n = size(points, 2, kind=I4P)
+   if (.not. query_band_ok(n, max_distance, beyond, radius)) then
+      if (present(status)) status = STATUS_INVALID_INPUT
+      return
+   endif
    if (present(pose)) then ! body-frame query (issue #41), outputs mapped back to the world frame
+      allocate(far(n))
       call self%query_many(points=body_points2(pose, points), distances=distances, closest_points=closest_points, &
                            segments=segments, vertices=vertices, normals=normals, bodies=bodies, is_signed=is_signed, &
                            patches=patches, &
                            sign_algorithm=sign_algorithm, ambiguous=ambiguous, second_foot_points=second_foot_points, &
                            rel_tolerance=rel_tolerance, foot_tolerance=foot_tolerance, status=status, curvatures=curvatures, &
                            feature_distances=feature_distances, feature_angle=feature_angle, &
-                           principal_curvatures=principal_curvatures, principal_directions=principal_directions)
+                           principal_curvatures=principal_curvatures, principal_directions=principal_directions, &
+                           max_distance=max_distance, beyond=far)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
-      do i = 1_I4P, size(points, 2, kind=I4P)
+      if (present(beyond)) beyond = far
+      do i = 1_I4P, n
+         if (far(i)) then
+            if (present(closest_points)) closest_points(:, i) = points(:, i)
+            if (present(second_foot_points)) second_foot_points(:, i) = points(:, i)
+            cycle
+         endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
          if (present(second_foot_points)) second_foot_points(:, i) = to_world(pose, second_foot_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
@@ -2004,7 +2024,6 @@ contains
          if (present(status)) status = STATUS_INVALID_INPUT
          return
       endif
-      call corner_distances(self, points, feature_angle, feature_distances)
    endif
    if (.not. resolve_batch_options(self, points, distances, is_signed, sign_algorithm, status, signed_, fwn)) return
    if (.not. rich_sizes_ok(size(distances, kind=I4P), closest_points, segments, vertices, normals, bodies) .or. &
@@ -2031,10 +2050,12 @@ contains
       endif
    endif
    n = size(distances, kind=I4P)
+   limit2 = search_limit2(radius, signed_ .and. .not. fwn)
    if (self%bvh%nodes_number == 0_I4P) then
       distances = huge(1._R8P)
       return
    endif
+   if (present(feature_distances)) allocate(winners(n))
    want_amb = present(ambiguous) .or. present(second_foot_points)
    rel_ = 1.e-6_R8P ; if (present(rel_tolerance)) rel_ = rel_tolerance
    foot_ = 1.e-9_R8P * hypot(self%bmax(1) - self%bmin(1), self%bmax(2) - self%bmin(2))
@@ -2046,13 +2067,24 @@ contains
                            self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, &
                            self%seg_nu, self%seg_nv, self%vertex_body, self%bvh%wn_cu, self%bvh%wn_cv, self%bvh%wn_du, &
                            self%bvh%wn_dv, self%bvh%wn_c, self%bvh%wn_diag2, points(1, i), points(2, i), signed_, fwn, &
-                           distances(i), cp(1), cp(2), sg, vx, nn(1), nn(2), b)
+                           distances(i), cp(1), cp(2), sg, vx, nn(1), nn(2), b, radius, limit2)
       if (present(closest_points)) closest_points(:, i) = cp
       if (present(segments)) segments(i) = sg
-      if (present(patches)) patches(i) = self%segment_patch(sg)
+      if (present(feature_distances)) winners(i) = sg
       if (present(vertices)) vertices(i) = vx
       if (present(normals)) normals(:, i) = nn
       if (present(bodies)) bodies(i) = b
+      if (sg == 0) then
+         if (present(beyond)) beyond(i) = .true.
+         if (present(patches)) patches(i) = 0
+         if (present(ambiguous)) ambiguous(i) = .false.
+         if (present(second_foot_points)) second_foot_points(:, i) = cp
+         if (present(curvatures)) curvatures(i) = 0._R8P
+         if (present(principal_curvatures)) principal_curvatures(:, i) = 0._R8P
+         if (present(principal_directions)) principal_directions(:, :, i) = 0._R8P
+         cycle
+      endif
+      if (present(patches)) patches(i) = self%segment_patch(sg)
       if (want_amb) then
          call second_foot_2d(self, points(:, i), cp, abs(distances(i)), rel_, foot_, amb, cp2)
          if (present(ambiguous)) ambiguous(i) = amb
@@ -2064,6 +2096,7 @@ contains
       if (present(principal_directions)) principal_directions(:, 1, i) = [-nn(2), nn(1)]
    enddo
    !$omp end parallel do
+   if (present(feature_distances)) call corner_distances(self, points, feature_angle, feature_distances, winners)
    endsubroutine query_many
 
    function principal_ok(self, n, principal_curvatures, principal_directions, device) result(ok)
@@ -2213,7 +2246,7 @@ contains
 
    recursive subroutine query_many_device(self, points, distances, closest_points, segments, vertices, normals, bodies, &
                                           is_signed, sign_algorithm, status, pose, feature_distances, feature_angle, patches, &
-                                          principal_curvatures, principal_directions)
+                                          principal_curvatures, principal_directions, max_distance, beyond)
    !< `query_many` on the device (issue #37): same contract and kernel. Requires `enter_device`.
    !< Every output is computed into local arrays (no absent optional in device code), the
    !< requested ones copied out on the host; #20 pointer aliases. GPU validation pending.
@@ -2242,21 +2275,36 @@ contains
    real(R8P),    pointer     :: ck_p(:)                   !< Alias of curv_k.
    logical                   :: signed_, fwn              !< Resolved options.
    integer(I4P)              :: i, n                      !< Work.
-   real(R8P),    pointer :: lo_u(:), lo_v(:), hi_u(:), hi_v(:), a_u(:), a_v(:), d_u(:), d_v(:), len2(:) !< Aliases.
-   real(R8P),    pointer :: u(:), v(:), pn_u(:), pn_v(:), seg_nu(:), seg_nv(:) !< Aliases.
-   real(R8P),    pointer :: wn_cu(:), wn_cv(:), wn_du(:), wn_dv(:), wn_diag2(:), wn_c(:,:) !< Aliases.
-   integer(I4P), pointer :: left(:), right(:), first(:), last(:), seg_id(:), next(:), vbody(:) !< Aliases.
+   real(R8P),    pointer :: u(:), v(:)
+   integer(I4P), pointer :: next(:)
 
+   real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
+   logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   real(R8P) :: radius
+   logical, allocatable :: far(:)
+
+   n = size(points, 2, kind=I4P)
+   if (.not. query_band_ok(n, max_distance, beyond, radius)) then
+      if (present(status)) status = STATUS_INVALID_INPUT
+      return
+   endif
    if (present(pose)) then ! body-frame query (issue #41), outputs mapped back on the host
+      allocate(far(n))
       call self%query_many_device(points=body_points2(pose, points), distances=distances, closest_points=closest_points, &
                                   segments=segments, vertices=vertices, normals=normals, bodies=bodies, is_signed=is_signed, &
                                   sign_algorithm=sign_algorithm, status=status, feature_distances=feature_distances, &
                                   feature_angle=feature_angle, patches=patches, principal_curvatures=principal_curvatures, &
-                                  principal_directions=principal_directions)
+                                  principal_directions=principal_directions, &
+                           max_distance=max_distance, beyond=far)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
-      do i = 1_I4P, size(points, 2, kind=I4P)
+      if (present(beyond)) beyond = far
+      do i = 1_I4P, n
+         if (far(i)) then
+            if (present(closest_points)) closest_points(:, i) = points(:, i)
+            cycle
+         endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
          if (present(principal_directions)) principal_directions(:, 1, i) = rotate(pose, principal_directions(:, 1, i))
@@ -2272,7 +2320,6 @@ contains
          if (present(status)) status = STATUS_INVALID_INPUT
          return
       endif
-      call corner_distances(self, points, feature_angle, feature_distances, device=.true.)
    endif
    if (.not. resolve_batch_options(self, points, distances, is_signed, sign_algorithm, status, signed_, fwn)) return
    if (.not. rich_sizes_ok(size(distances, kind=I4P), closest_points, segments, vertices, normals, bodies, patches)) then
@@ -2290,35 +2337,31 @@ contains
       return
    endif
    allocate(dd(n), cpl(2, n), nml(2, n), sgl(n), vxl(n), bdl(n))
-   lo_u => self%bvh%lo_u ; lo_v => self%bvh%lo_v ; hi_u => self%bvh%hi_u ; hi_v => self%bvh%hi_v
-   left => self%bvh%left ; right => self%bvh%right ; first => self%bvh%first ; last => self%bvh%last
-   a_u => self%bvh%a_u ; a_v => self%bvh%a_v ; d_u => self%bvh%d_u ; d_v => self%bvh%d_v ; len2 => self%bvh%len2
-   seg_id => self%bvh%seg_id ; next => self%next ; u => self%u ; v => self%v ; pn_u => self%pn_u ; pn_v => self%pn_v
-   seg_nu => self%seg_nu ; seg_nv => self%seg_nv ; vbody => self%vertex_body
-   wn_cu => self%bvh%wn_cu ; wn_cv => self%bvh%wn_cv ; wn_du => self%bvh%wn_du ; wn_dv => self%bvh%wn_dv
-   wn_c => self%bvh%wn_c ; wn_diag2 => self%bvh%wn_diag2
-   !$acc parallel loop present(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, &
-   !$acc&                      next, u, v, pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2) &
-   !$acc&                      copyin(points) copyout(dd, cpl, nml, sgl, vxl, bdl)
-   do i = 1, n
-      call curve_query_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, next, u, v, &
-                           pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
-                           points(1, i), points(2, i), signed_, fwn, dd(i), cpl(1, i), cpl(2, i), sgl(i), vxl(i), &
-                           nml(1, i), nml(2, i), bdl(i))
-   enddo
+   !$acc data copyin(points) copyout(dd, cpl, nml, sgl, vxl, bdl)
+   call self%query_present(n, points, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, radius)
+   !$acc end data
+   if (present(beyond)) beyond = sgl == 0
+   if (present(feature_distances)) call corner_distances(self, points, feature_angle, feature_distances, sgl, .true.)
    distances = dd
    if (present(closest_points)) closest_points = cpl
    if (present(segments)) segments = sgl
    if (present(vertices)) vertices = vxl
    if (present(normals)) normals = nml
    if (present(bodies)) bodies = bdl
-   if (present(patches)) patches = self%segment_patch(sgl)
+   if (present(patches)) then
+      do i = 1, n
+         patches(i) = 0
+         if (sgl(i) > 0) patches(i) = self%segment_patch(sgl(i))
+      enddo
+   endif
    if (present(principal_curvatures)) then ! the vertex curvatures at the feet (#109), the routine of query_many
       allocate(pkl(n))
+      u => self%u ; v => self%v ; next => self%next
       ck_p => self%curv_k
       !$acc parallel loop present(u, v, next, ck_p) copyin(sgl, cpl) copyout(pkl)
       do i = 1, n
-         pkl(i) = curve_foot_curvature_oac(u, v, next, ck_p, sgl(i), cpl(1, i), cpl(2, i))
+         pkl(i) = 0._R8P
+         if (sgl(i) > 0) pkl(i) = curve_foot_curvature_oac(u, v, next, ck_p, sgl(i), cpl(1, i), cpl(2, i))
       enddo
       principal_curvatures(1, :) = pkl
    endif
@@ -2329,7 +2372,7 @@ contains
    endif
    endsubroutine query_many_device
 
-   subroutine query_present(self, n, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl)
+   subroutine query_present(self, n, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, radius)
    !< The kernel of `query_many_device` (`curve_query_oac`) on arrays already present on the device (#109 WP1 step 04,
    !< the closure table of `fossil_fd_closure`): distance (signed when `signed_`, by the pseudo-normal or, with `fwn`, the
    !< 2-D fast winding number), closest point, segment, vertex, pseudo-normal and body of every point, the bits of
@@ -2347,17 +2390,23 @@ contains
    real(R8P),           intent(inout)      :: nml(2, n) !< Pseudo-normals (present).
    integer(I4P),        intent(inout)      :: bdl(n)    !< Bodies (present).
 
+   real(R8P), optional, intent(in) :: radius !< Validated positive band radius.
+   real(R8P) :: cutoff, initial
+
+   cutoff = huge(1._R8P)
+   if (present(radius)) cutoff = radius
+   initial = search_limit2(cutoff, signed_ .and. .not. fwn)
    if (n < 1_I4P) return
    call query_present_core(n, self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
                            self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
                            self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, self%seg_nu, &
                            self%seg_nv, self%vertex_body, self%bvh%wn_cu, self%bvh%wn_cv, self%bvh%wn_du, self%bvh%wn_dv, &
-                           self%bvh%wn_c, self%bvh%wn_diag2, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl)
+                           self%bvh%wn_c, self%bvh%wn_diag2, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, cutoff, initial)
    endsubroutine query_present
 
    subroutine query_present_core(n, lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, &
                                  next, u, v, pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
-                                 pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl)
+                                 pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, cutoff, initial)
    !< The loop of `query_present` on the curve's member arrays as dummies (#109 WP1 step 06): pointer aliases in a
    !< `present` clause cost a descriptor upload and download each (28 per launch), dummies none. Every array present.
    integer(I4P), intent(in)    :: n                                                  !< Points.
@@ -2374,6 +2423,8 @@ contains
    integer(I4P), intent(inout) :: sgl(n), vxl(n), bdl(n)                             !< Outputs (present).
    integer(I4P)                :: i                                                  !< Counter.
 
+   real(R8P), intent(in) :: cutoff, initial
+
    !$acc parallel loop gang vector default(present) present(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, &
    !$acc&  d_u, d_v, len2, seg_id, next, u, v, pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
    !$acc&  pts, dd, cpl, sgl, vxl, nml, bdl)
@@ -2381,7 +2432,7 @@ contains
       call curve_query_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, next, u, v, &
                            pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
                            pts(1, i), pts(2, i), signed_, fwn, dd(i), cpl(1, i), cpl(2, i), sgl(i), vxl(i), &
-                           nml(1, i), nml(2, i), bdl(i))
+                           nml(1, i), nml(2, i), bdl(i), cutoff, initial)
    enddo
    endsubroutine query_present_core
 
@@ -3388,13 +3439,14 @@ contains
    if (present(status)) status = STATUS_OK
    endsubroutine feature_corners
 
-   subroutine corner_distances(self, points, angle, d, device)
+   subroutine corner_distances(self, points, angle, d, winners, device)
    !< Distance from each point (u, v) to the nearest corner of the curve (huge without corners); with device=.true. an
    !< OpenACC loop over the points (the same arithmetic, so the same bits).
    type(curve_object),  intent(in)           :: self        !< Curve.
    real(R8P),           intent(in)           :: points(:,:) !< Points [2, n].
    real(R8P),           intent(in), optional :: angle       !< Corner threshold [degrees].
    real(R8P),           intent(out)          :: d(:)        !< Distances [n].
+   integer(I4P), intent(in) :: winners(:)
    logical,             intent(in), optional :: device      !< On the device.
    integer(I4P), allocatable                 :: c(:)        !< Corners.
    real(R8P),    allocatable                 :: cu(:), cv(:) !< Corner coordinates.
@@ -3411,23 +3463,25 @@ contains
    endif
    dev = .false. ; if (present(device)) dev = device
    if (dev) then
-      !$acc parallel loop copyin(points, cu, cv) copyout(d) private(best, k)
+      !$acc parallel loop copyin(points, cu, cv, winners) copyout(d) private(best, k)
       do i = 1_I4P, n
+         d(i) = huge(1._R8P)
+         if (winners(i) == 0) cycle
          best = huge(1._R8P)
          do k = 1_I4P, nc
             best = min(best, (points(1, i) - cu(k)) ** 2 + (points(2, i) - cv(k)) ** 2)
          enddo
-         d(i) = huge(1._R8P)
          if (best < huge(1._R8P)) d(i) = sqrt(best)
       enddo
    else
       !$omp parallel do default(shared) private(i, k, best)
       do i = 1_I4P, n
+         d(i) = huge(1._R8P)
+         if (winners(i) == 0) cycle
          best = huge(1._R8P)
          do k = 1_I4P, nc
             best = min(best, (points(1, i) - cu(k)) ** 2 + (points(2, i) - cv(k)) ** 2)
          enddo
-         d(i) = huge(1._R8P)
          if (best < huge(1._R8P)) d(i) = sqrt(best)
       enddo
       !$omp end parallel do
@@ -4330,7 +4384,7 @@ contains
 
    pure subroutine curve_query_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, &
                                    next, u, v, pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
-                                   pu, pv, signed, fwn, d, cpu, cpv, sg, vx, nu, nv, b)
+                                   pu, pv, signed, fwn, d, cpu, cpv, sg, vx, nu, nv, b, radius, limit2)
    !< Rich query of (pu, pv) on the flat arrays of a non-empty curve (issue #37): the expressions of
    !< `compute_distance`. CPU and device kernel.
    !$acc routine seq
@@ -4349,27 +4403,58 @@ contains
    real(R8P)                 :: d2, t, side                          !< Work.
    integer(I4P)              :: k, feature                           !< Work.
 
-   call segment_closest_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, pu, pv, &
-                            d2, k, t, feature)
-   d = sqrt(d2)
-   sg = seg_id(k)
-   vx = 0_I4P
-   if (feature == FEATURE_VERTEX_START) vx = sg
-   if (feature == FEATURE_VERTEX_END) vx = next(sg)
-   if (vx > 0_I4P) then
-      cpu = u(vx) ; cpv = v(vx) ; nu = pn_u(vx) ; nv = pn_v(vx)
+   real(R8P), intent(in) :: radius, limit2
+
+   integer(I4P) :: j, candidate_feature
+   real(R8P) :: candidate_d2, candidate_t
+
+   ! A single leaf needs no traversal stack. A finite bound can still
+   ! reject the whole box. Preserve the traversal's strict winner order.
+   if (left(1) == 0) then
+      d2 = limit2 ; k = 0 ; t = 0._R8P ; feature = 0
+      if (limit2 == huge(1._R8P) .or. box_d2_oac(lo_u(1), lo_v(1), hi_u(1), hi_v(1), pu, pv) < limit2) then
+         do j = first(1), last(1)
+            call segment_point_distance2(a_u(j), a_v(j), d_u(j), d_v(j), len2(j), pu, pv, &
+                                         candidate_d2, candidate_t, candidate_feature)
+            if (candidate_d2 < d2) then
+               d2 = candidate_d2 ; k = j ; t = candidate_t ; feature = candidate_feature
+            endif
+         enddo
+      endif
    else
-      cpu = a_u(k) + t * d_u(k) ; cpv = a_v(k) + t * d_v(k) ; nu = seg_nu(sg) ; nv = seg_nv(sg)
+      call segment_closest_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, pu, pv, &
+                               d2, k, t, feature, limit2)
    endif
-   b = vbody(sg)
-   if (.not. signed) return
-   if (fwn) then
+   d = sqrt(d2)
+   if (k == 0) then
+      d = radius
+      sg = 0 ; vx = 0 ; b = 0
+      cpu = pu ; cpv = pv ; nu = 0._R8P ; nv = 0._R8P
+   else
+      sg = seg_id(k)
+      vx = 0_I4P
+      if (feature == FEATURE_VERTEX_START) vx = sg
+      if (feature == FEATURE_VERTEX_END) vx = next(sg)
+      if (vx > 0_I4P) then
+         cpu = u(vx) ; cpv = v(vx) ; nu = pn_u(vx) ; nv = pn_v(vx)
+      else
+         cpu = a_u(k) + t * d_u(k) ; cpv = a_v(k) + t * d_v(k) ; nu = seg_nu(sg) ; nv = seg_nv(sg)
+      endif
+      b = vbody(sg)
+   endif
+   side = 0._R8P
+   if (signed .and. fwn) then
       side = 0.5_R8P - segment_winding_number_oac(left, right, first, last, a_u, a_v, d_u, d_v, wn_cu, wn_cv, wn_du, wn_dv, &
                                                   wn_c, wn_diag2, pu, pv, 4._R8P)
-   elseif (vx > 0_I4P) then
+   elseif (signed .and. vx > 0_I4P) then
       side = (pu - u(vx)) * pn_u(vx) + (pv - v(vx)) * pn_v(vx)
-   else
+   elseif (signed .and. k > 0) then
       side = -(d_u(k) * (pv - a_v(k)) - d_v(k) * (pu - a_u(k)))
+   endif
+   if (d > radius) then
+      d = radius
+      sg = 0 ; vx = 0 ; b = 0
+      cpu = pu ; cpv = pv ; nu = 0._R8P ; nv = 0._R8P
    endif
    if (side < 0._R8P) d = -d
    endsubroutine curve_query_oac

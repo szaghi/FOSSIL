@@ -33,7 +33,7 @@ private
 public :: segment_bvh
 public :: FEATURE_NONE, FEATURE_SEGMENT, FEATURE_VERTEX_START, FEATURE_VERTEX_END
 public :: segment_point_distance2, segment_winding
-public :: segment_closest_oac, segment_winding_number_oac, STACK_SIZE
+public :: segment_closest_oac, segment_winding_number_oac, STACK_SIZE, box_d2_oac
 
 integer(I4P), parameter :: LEAF_SIZE     = 4_I4P   !< Maximum segments per leaf.
 integer(I4P), parameter :: BUCKETS       = 16_I4P  !< SAH buckets per axis.
@@ -161,7 +161,7 @@ contains
    endsubroutine closest
 
    pure subroutine segment_closest_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, &
-                                       pu, pv, d2, k, t, feature)
+                                       pu, pv, d2, k, t, feature, limit2)
    !< Closest segment to (pu, pv) on the flat tree arrays (root = node 1, non-empty tree).
    !<
    !< Nearer child first, pruning on squared box distance, a candidate wins only if strictly
@@ -178,7 +178,10 @@ contains
    integer(I4P)              :: stack(STACK_SIZE), top, node, c1, c2, j, f !< Work.
    real(R8P)                 :: b1, b2, dj, tj !< Work.
 
+   real(R8P), optional, intent(in) :: limit2
+
    d2 = MaxR8P ; k = 0_I4P ; t = 0._R8P ; feature = FEATURE_NONE
+   if (present(limit2)) d2 = limit2
    top = 1_I4P ; stack(1) = 1_I4P
    do while (top > 0_I4P)
       node = stack(top) ; top = top - 1_I4P
@@ -435,7 +438,6 @@ contains
    endif
    endsubroutine segment_point_distance2
 
-   ! private
    pure function box_d2_oac(lo_u, lo_v, hi_u, hi_v, pu, pv) result(d2)
    !< Squared distance from (pu, pv) to the box [lo, hi] (0 inside). CPU and device.
    !$acc routine seq

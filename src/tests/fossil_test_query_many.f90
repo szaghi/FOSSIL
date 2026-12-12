@@ -21,6 +21,7 @@ use fossil, only : surface_stl_object, FEATURE_FACE, FEATURE_EDGE, FEATURE_VERTE
 use penf,   only : I4P, R8P
 use vecfor, only : vector_R8P
 
+use fossil_band_checks, only : check_band
 implicit none
 
 type(surface_stl_object) :: cube, dragon
@@ -29,6 +30,7 @@ real(R8P)                :: d(3), cp(3, 3), nrm(3, 3)
 integer(I4P)             :: ft(3), fi(3), st
 logical                  :: ok(7)
 
+call check_band(3)
 call cube%load_from_file(file_name='src/tests/cube-02.stl', guess_format=.true.)
 p(1) = vector_R8P(0.55_R8P, 0.4_R8P, 2._R8P) ! inside a facet (cube-02 has grid vertices every 0.25)
 p(2) = vector_R8P(2._R8P, 2._R8P, 0.6_R8P)  ! mid-edge, between grid vertices
@@ -73,6 +75,8 @@ contains
    logical                                 :: good  !< Result.
    integer(I4P), parameter                 :: M = 12, N = M**3 !< Grid.
    type(vector_R8P)                        :: q(N), lo, hi !< Points, box.
+   real(R8P) :: radius, unrestricted(N)
+   logical :: far(N), device_far(N)
    real(R8P)    :: d1(N), d2(N), c1(3, N), c2(3, N), n1(3, N), n2(3, N) !< Outputs.
    integer(I4P) :: f1(N), f2(N), t1(N), t2(N), i1(N), i2(N), b1(N), b2(N), i, j, k, l, a, mism !< Outputs, work.
    integer(I4P), parameter :: ALGO(2) = [SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER] !< Signs.
@@ -100,6 +104,13 @@ contains
          if (d1(l) /= d2(l) .or. any(c1(:, l) /= c2(:, l)) .or. any(n1(:, l) /= n2(:, l)) .or. f1(l) /= f2(l) .or. &
              t1(l) /= t2(l) .or. i1(l) /= i2(l) .or. b1(l) /= b2(l)) mism = mism + 1
       enddo
+      radius = 0.05_R8P * max(hi%x-lo%x, hi%y-lo%y, hi%z-lo%z)
+      unrestricted = d1
+      call s%query_many(q, d1, facets=f1, sign_algorithm=ALGO(a), max_distance=radius, beyond=far)
+      call s%query_many_device(q, d2, facets=f2, sign_algorithm=ALGO(a), max_distance=radius, beyond=device_far)
+      if (any(far .neqv. (abs(unrestricted) > radius))) error stop 'surface band mask'
+      if (any(d1 /= sign(min(abs(unrestricted), radius), unrestricted))) error stop 'surface band'
+      if (any(far .neqv. device_far) .or. any(d1 /= d2) .or. any(f1 /= f2)) error stop 'surface band twin'
    enddo
    call s%exit_device
    good = mism == 0

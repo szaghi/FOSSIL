@@ -15,6 +15,7 @@ use fossil, only : curve_object, SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER, S
                    STATUS_INVALID_INPUT
 use penf,   only : I4P, R8P
 
+use fossil_band_checks, only : check_band
 implicit none
 
 real(R8P), parameter :: PI = acos(-1._R8P)
@@ -24,6 +25,7 @@ real(R8P)            :: dist(10)
 integer(I4P)         :: st, st2, st3
 logical              :: ok(4)
 
+call check_band(2)
 call naca0012(100_I4P, u, v)
 call c%adopt_loops(u=u, v=v, loop_sizes=[200_I4P])
 ok(1) = check(c, [-0.3_R8P, -0.3_R8P], [1.3_R8P, 0.3_R8P], 'NACA 0012')
@@ -56,6 +58,8 @@ contains
    logical                           :: good  !< Result.
    integer(I4P), parameter           :: N = 4000 !< Points.
    real(R8P)                         :: p(2, N), dm(N), dd(N), dref !< Work.
+   real(R8P)                         :: clipped(N), radius
+   logical                           :: far(N), device_far(N)
    integer(I4P)                      :: k, a, mism, mdev, ss, status !< Work.
    integer(I4P), parameter           :: ALGO(2) = [SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER] !< Sign algorithms.
 
@@ -67,6 +71,7 @@ contains
    enddo
    mism = 0 ; mdev = 0
    call cur%enter_device
+   radius = 0.05_R8P * maxval(hi - lo)
    do a = 1, 3
       if (a <= 2) then
          call cur%distance_many(points=p, distances=dm, sign_algorithm=ALGO(a), status=status)
@@ -84,6 +89,11 @@ contains
          if (dm(k) /= dref) mism = mism + 1
          if (dd(k) /= dm(k)) mdev = mdev + 1
       enddo
+      call cur%query_many(p, clipped, sign_algorithm=ALGO(min(a, 2)), is_signed=a <= 2, max_distance=radius, beyond=far)
+      call cur%query_many_device(p, dd, sign_algorithm=ALGO(min(a, 2)), is_signed=a <= 2, &
+                                 max_distance=radius, beyond=device_far)
+      if (any(far .neqv. (abs(dm) > radius)) .or. any(clipped /= sign(min(abs(dm), radius), dm))) error stop 'curve band'
+      if (any(far .neqv. device_far) .or. any(clipped /= dd)) error stop 'curve band twin'
    enddo
    call cur%exit_device
    good = mism == 0 .and. mdev == 0 .and. status == STATUS_OK

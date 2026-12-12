@@ -73,6 +73,7 @@ use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 use penf, only : I4P, I8P, R8P, MaxR8P, str
 use vecfor, only : ex_R8P, ey_R8P, ez_R8P, mirror_matrix_R8P, rotation_matrix_R8P, vector_R8P
 
+use fossil_query_band, only : query_band_ok, search_limit2
 implicit none
 private
 public :: surface_stl_object
@@ -1848,6 +1849,26 @@ contains
    integer(I4P),              intent(out), optional :: body           !< Body of the closest facet.
    logical,                   intent(in),  optional :: is_signed      !< Signed distance (default .true.).
    integer(I4P),              intent(in),  optional :: sign_algorithm !< SIGN_* (default SIGN_PSEUDO_NORMAL).
+
+   call query_point_core(self, MaxR8P, point, distance, closest_point, facet, feature, feature_index, normal, body, &
+                         is_signed, sign_algorithm)
+   endsubroutine query_point
+
+   subroutine query_point_core(self, limit2, point, distance, closest_point, facet, feature, feature_index, normal, &
+                               body, is_signed, sign_algorithm)
+   !< Single search with a batch-supplied initial squared bound.
+   real(R8P), intent(in) :: limit2
+   class(surface_stl_object), intent(in)            :: self           !< Surface.
+   type(vector_R8P),          intent(in)            :: point          !< Query point.
+   real(R8P),                 intent(out)           :: distance       !< Distance (negative inside when signed).
+   type(vector_R8P),          intent(out), optional :: closest_point  !< Closest point.
+   integer(I4P),              intent(out), optional :: facet          !< Closest facet.
+   integer(I4P),              intent(out), optional :: feature        !< FEATURE_FACE, FEATURE_EDGE or FEATURE_VERTEX.
+   integer(I4P),              intent(out), optional :: feature_index  !< Local edge or vertex index (0 for a face).
+   type(vector_R8P),          intent(out), optional :: normal         !< Pseudo-normal of the closest feature.
+   integer(I4P),              intent(out), optional :: body           !< Body of the closest facet.
+   logical,                   intent(in),  optional :: is_signed      !< Signed distance (default .true.).
+   integer(I4P),              intent(in),  optional :: sign_algorithm !< SIGN_* (default SIGN_PSEUDO_NORMAL).
    real(R8P)                                        :: d2, side       !< Work.
    integer(I4P)                                     :: f, region, algo !< Work.
    type(vector_R8P)                                 :: cp, pn         !< Closest point, pseudo-normal.
@@ -1859,7 +1880,7 @@ contains
    if (self%facets_number == 0_I4P) then
       distance = MaxR8P
    else
-      call closest_with_region(self, point, d2, f, region, cp)
+      call closest_with_region(self, point, d2, f, region, cp, limit2)
       distance = sqrt(d2)
       if (f > 0_I4P) pn = self%facet(f)%pseudo_normal_for_region(region)
       if (signed_) then
@@ -1887,12 +1908,12 @@ contains
       body = 0_I4P
       if (f > 0_I4P .and. allocated(self%facet_shell_)) body = self%shell_body(self%facet_shell_(f))
    endif
-   endsubroutine query_point
+   endsubroutine query_point_core
 
    recursive subroutine query_many(self, points, distances, closest_points, facets, features, feature_indexes, normals, bodies, &
                                    is_signed, sign_algorithm, ambiguous, second_foot_points, rel_tolerance, foot_tolerance, &
                                    status, pose, curvatures, feature_distances, patches, principal_curvatures, &
-                                   principal_directions)
+                                   principal_directions, max_distance, beyond)
    !< Batch rich query (issue #37): `query_point` for every point, OpenMP over the points.
    !<
    !< Every output after `distances` is optional (a caller pays only for what it asks); arrays are
@@ -1954,17 +1975,35 @@ contains
    logical                                          :: want_pc            !< Shape operator requested.
    real(R8P)                                        :: pk(2), pd(3, 2)    !< Per-point shape operator.
 
+   real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
+   logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   real(R8P) :: radius, limit2
+   logical, allocatable :: far(:)
+
+   n = size(points, kind=I4P)
+   if (.not. query_band_ok(n, max_distance, beyond, radius)) then
+      if (present(status)) status = STATUS_INVALID_INPUT
+      return
+   endif
    if (present(pose)) then ! body-frame query (issue #41), outputs mapped back to the world frame
+      allocate(far(n))
       call self%query_many(points=body_points(pose, points), distances=distances, closest_points=closest_points, &
                            facets=facets, features=features, feature_indexes=feature_indexes, normals=normals, bodies=bodies, &
                            is_signed=is_signed, sign_algorithm=sign_algorithm, ambiguous=ambiguous, &
                            second_foot_points=second_foot_points, rel_tolerance=rel_tolerance, foot_tolerance=foot_tolerance, &
                            status=status, curvatures=curvatures, feature_distances=feature_distances, patches=patches, &
-                           principal_curvatures=principal_curvatures, principal_directions=principal_directions)
+                           principal_curvatures=principal_curvatures, principal_directions=principal_directions, &
+                           max_distance=max_distance, beyond=far)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
-      do i = 1_I4P, size(points, kind=I4P)
+      if (present(beyond)) beyond = far
+      do i = 1_I4P, n
+         if (far(i)) then
+            if (present(closest_points)) closest_points(:, i) = [points(i)%x, points(i)%y, points(i)%z]
+            if (present(second_foot_points)) second_foot_points(:, i) = [points(i)%x, points(i)%y, points(i)%z]
+            cycle
+         endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
          if (present(second_foot_points)) second_foot_points(:, i) = to_world(pose, second_foot_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
@@ -1985,12 +2024,6 @@ contains
          if (present(status)) status = STATUS_INVALID_INPUT
          return
       endif
-      !$omp parallel do default(shared) schedule(dynamic, 64) private(i)
-      do i = 1_I4P, size(points, kind=I4P)
-         feature_distances(i) = feature_point_distance_oac(self%feature_seg, self%feature_box, self%feature_link, &
-                                                           [points(i)%x, points(i)%y, points(i)%z])
-      enddo
-      !$omp end parallel do
    endif
    if (present(status)) status = STATUS_OK
    n = size(points, kind=I4P)
@@ -2015,6 +2048,7 @@ contains
    endif
    signed_ = .true. ; if (present(is_signed)) signed_ = is_signed
    algo = SIGN_PSEUDO_NORMAL ; if (present(sign_algorithm)) algo = sign_algorithm
+   limit2 = search_limit2(radius, signed_ .and. algo == SIGN_PSEUDO_NORMAL)
    want_amb = present(ambiguous) .or. present(second_foot_points)
    rel_ = 1.e-6_R8P ; if (present(rel_tolerance)) rel_ = rel_tolerance
    foot_ = 1.e-9_R8P * vnorm(self%bmax - self%bmin) ; if (present(foot_tolerance)) foot_ = foot_tolerance
@@ -2022,10 +2056,25 @@ contains
    want_pc = present(principal_curvatures) .or. present(principal_directions)
    !$omp parallel do default(shared) schedule(static) private(i, cp, pn, f, ft, fi, b, cp2, amb, pk, pd)
    do i = 1_I4P, n
-      call self%query_point(point=points(i), distance=distances(i), closest_point=cp, facet=f, feature=ft, &
+      call query_point_core(self, limit2, point=points(i), distance=distances(i), closest_point=cp, facet=f, feature=ft, &
                             feature_index=fi, normal=pn, body=b, is_signed=signed_, sign_algorithm=algo)
+      if (present(max_distance) .and. self%facets_number > 0) then
+         if (f == 0 .or. abs(distances(i)) > radius) then
+            if (present(beyond)) beyond(i) = .true.
+            distances(i) = sign(radius, distances(i))
+            cp = points(i)
+            pn = vector_R8P(0._R8P, 0._R8P, 0._R8P)
+            f = 0 ; ft = 0 ; fi = 0 ; b = 0
+         endif
+      endif
+      if (present(feature_distances)) then
+         feature_distances(i) = huge(1._R8P)
+         if (f > 0) feature_distances(i) = feature_point_distance_oac(self%feature_seg, self%feature_box, &
+                                            self%feature_link, [points(i)%x, points(i)%y, points(i)%z])
+      endif
       if (want_amb) then
-         call second_foot(self, points(i), cp, distances(i)**2, rel_, foot_, amb, cp2)
+         cp2 = cp ; amb = .false.
+         if (f > 0) call second_foot(self, points(i), cp, distances(i)**2, rel_, foot_, amb, cp2)
          if (present(ambiguous)) ambiguous(i) = amb
          if (present(second_foot_points)) second_foot_points(:, i) = [cp2%x, cp2%y, cp2%z]
       endif
@@ -2038,6 +2087,12 @@ contains
       if (present(patches)) then
          patches(i) = 0_I4P
          if (f >= 1_I4P .and. f <= self%facets_number) patches(i) = self%facet(f)%patch
+      endif
+      if (f == 0) then
+         if (present(curvatures)) curvatures(:, i) = 0._R8P
+         if (present(principal_curvatures)) principal_curvatures(:, i) = 0._R8P
+         if (present(principal_directions)) principal_directions(:, :, i) = 0._R8P
+         cycle
       endif
       if (present(curvatures)) curvatures(:, i) = foot_curvature(self, f, cp, hv, kv)
       if (want_pc) then
@@ -2641,7 +2696,7 @@ contains
 
    recursive subroutine query_many_device(self, points, distances, closest_points, facets, features, feature_indexes, &
                                           normals, bodies, is_signed, sign_algorithm, status, pose, feature_distances, &
-                                         patches, principal_curvatures, principal_directions)
+                                         patches, principal_curvatures, principal_directions, max_distance, beyond)
    !< `query_many` on the device (issue #37): same arguments, outputs and defaults.
    !<
    !< Requires `enter_device` (else STATUS_INVALID_INPUT and a stderr message). The kernel always
@@ -2687,17 +2742,34 @@ contains
    integer(I4P)     :: n, i, algo                        !< Work.
    logical          :: signed_, fwn, bad                  !< Options.
 
+   real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
+   logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   real(R8P) :: radius
+   logical, allocatable :: far(:)
+
+   n = size(points, kind=I4P)
+   if (.not. query_band_ok(n, max_distance, beyond, radius)) then
+      if (present(status)) status = STATUS_INVALID_INPUT
+      return
+   endif
    if (present(pose)) then ! body-frame query (issue #41), outputs mapped back on the host
+      allocate(far(n))
       call self%query_many_device(points=body_points(pose, points), distances=distances, closest_points=closest_points, &
                                   facets=facets, features=features, feature_indexes=feature_indexes, normals=normals, &
                                   bodies=bodies, is_signed=is_signed, sign_algorithm=sign_algorithm, status=status, &
                                   patches=patches, &
                                   feature_distances=feature_distances, principal_curvatures=principal_curvatures, &
-                                  principal_directions=principal_directions)
+                                  principal_directions=principal_directions, &
+                           max_distance=max_distance, beyond=far)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
-      do i = 1_I4P, size(points, kind=I4P)
+      if (present(beyond)) beyond = far
+      do i = 1_I4P, n
+         if (far(i)) then
+            if (present(closest_points)) closest_points(:, i) = [points(i)%x, points(i)%y, points(i)%z]
+            cycle
+         endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
          if (present(principal_directions)) then
@@ -2720,17 +2792,6 @@ contains
          write(stderr, '(A)') 'query_many_device(feature_distances=): build_features, then enter_device, first'
          return
       endif
-      fseg_p => self%feature_seg ; fbox_p => self%feature_box ; flink_p => self%feature_link
-      n = size(points, kind=I4P)
-      allocate(fdl(n), pts(3, n))
-      do i = 1_I4P, n
-         pts(:, i) = [points(i)%x, points(i)%y, points(i)%z]
-      enddo
-      !$acc parallel loop present(fseg_p, fbox_p, flink_p) copyin(pts) copyout(fdl)
-      do i = 1_I4P, n
-         fdl(i) = feature_point_distance_oac(fseg_p, fbox_p, flink_p, pts(:, i))
-      enddo
-      feature_distances = fdl
    endif
    if (present(status)) status = STATUS_OK
    n = size(points, kind=I4P)
@@ -2761,14 +2822,24 @@ contains
    endif
    fwn = algo == SIGN_FAST_WINDING_NUMBER
    allocate(dd(n), cpl(3, n), nml(3, n), fcl(n), ftl(n), fil(n), bdl(n))
-   if (allocated(pts)) deallocate(pts)
    allocate(pts(3, n))
    do i = 1_I4P, n
       pts(1, i) = points(i)%x ; pts(2, i) = points(i)%y ; pts(3, i) = points(i)%z
    enddo
    !$acc data copyin(pts) copyout(dd, cpl, nml, fcl, ftl, fil, bdl)
-   call self%query_points_present(n, pts, signed_, fwn, dd, cpl, nml, fcl, ftl, fil, bdl)
+   call self%query_points_present(n, pts, signed_, fwn, dd, cpl, nml, fcl, ftl, fil, bdl, radius)
    !$acc end data
+   if (present(beyond)) beyond = fcl == 0_I4P
+   if (present(feature_distances)) then
+      fseg_p => self%feature_seg ; fbox_p => self%feature_box ; flink_p => self%feature_link
+      allocate(fdl(n))
+      !$acc parallel loop present(fseg_p, fbox_p, flink_p) copyin(pts, fcl) copyout(fdl)
+      do i = 1_I4P, n
+         fdl(i) = huge(1._R8P)
+         if (fcl(i) > 0) fdl(i) = feature_point_distance_oac(fseg_p, fbox_p, flink_p, pts(:, i))
+      enddo
+      feature_distances = fdl
+   endif
    distances = dd
    if (present(closest_points)) closest_points = cpl
    if (present(normals)) normals = nml
@@ -2788,6 +2859,11 @@ contains
       !$acc parallel loop present(ck_p, cd_p, cv_p, tvc_p) copyin(cpl, nml, fcl) copyout(pkl, pdl) &
       !$acc&  private(pk1, pk2, d1x, d1y, d1z, d2x, d2y, d2z)
       do i = 1_I4P, n
+         if (fcl(i) == 0) then
+            pkl(:, i) = 0._R8P
+            pdl(:, :, i) = 0._R8P
+            cycle
+         endif
          call foot_principal_oac(tvc_p, cv_p, ck_p, cd_p, fcl(i), cpl(1, i), cpl(2, i), cpl(3, i), nml(1, i), nml(2, i), &
                                  nml(3, i), pk1, pk2, d1x, d1y, d1z, d2x, d2y, d2z)
          pkl(1, i) = pk1 ; pkl(2, i) = pk2
@@ -2799,7 +2875,7 @@ contains
    endif
    endsubroutine query_many_device
 
-   subroutine query_points_present(self, n, pts, signed_, fwn, dd, cpl, nml, fcl, ftl, fil, bdl)
+   subroutine query_points_present(self, n, pts, signed_, fwn, dd, cpl, nml, fcl, ftl, fil, bdl, radius)
    !< The kernel of `query_many_device` on arrays already present on the device (#109 WP1 step 04, the closure table of
    !< `fossil_fd_closure`, which keeps its points and outputs resident): for each point pts(:, i) the distance (signed
    !< when `signed_`, by the pseudo-normal or, with `fwn`, the fast winding number), the closest point, pseudo-normal,
@@ -2827,6 +2903,12 @@ contains
    real(R8P)        :: d2, nx, ny, nz, side, omega, beta2      !< Per-point work.
    integer(I4P)     :: best_facet, best_payload, region, i     !< Per-point work.
 
+   real(R8P), optional, intent(in) :: radius !< Validated positive band radius.
+   real(R8P) :: cutoff, initial
+
+   cutoff = MaxR8P
+   if (present(radius)) cutoff = radius
+   initial = search_limit2(cutoff, signed_ .and. .not. fwn)
    if (n < 1_I4P) return
    node_p => self%aabb%node ; payload_p => self%aabb%payload ; pnormal_p => self%pnormal_payload
    wn_p => self%wn_payload ; body_p => self%body_payload
@@ -2837,7 +2919,7 @@ contains
    !$acc&  private(point_i, closest_v, v1_v, e12_v, e13_v, d2, nx, ny, nz, side, omega, best_facet, best_payload, region)
    do i = 1_I4P, n
       point_i%x = pts(1, i) ; point_i%y = pts(2, i) ; point_i%z = pts(3, i)
-      d2 = huge(0._R8P) ; best_facet = 0_I4P ; best_payload = 0_I4P ; region = 0_I4P
+      d2 = initial ; best_facet = 0_I4P ; best_payload = 0_I4P ; region = 0_I4P
       closest_v%x = point_i%x ; closest_v%y = point_i%y ; closest_v%z = point_i%z
       call bvh_distance_node_with_region_oac(node=node_p, payload=payload_p, n=0_I4P, point=point_i, best=d2, &
                                              best_facet=best_facet, best_payload_idx=best_payload)
@@ -2859,15 +2941,20 @@ contains
          ny = pnormal_y_oac(pnormal_p(best_facet), region)
          nz = pnormal_z_oac(pnormal_p(best_facet), region)
          d2 = sqrt(d2)
-         if (signed_) then
-            if (fwn) then
-               omega = bvh_winding_number_oac(node_p, payload_p, wn_p, point_i%x, point_i%y, point_i%z, beta2)
-               if (omega / WN_FOUR_PI > 0.5_R8P) d2 = -d2
-            else
-               side = (pts(1, i) - closest_v%x) * nx + (pts(2, i) - closest_v%y) * ny + (pts(3, i) - closest_v%z) * nz
-               if (side < 0._R8P) d2 = -d2
-            endif
+         if (signed_ .and. .not. fwn) then
+            side = (pts(1, i) - closest_v%x) * nx + (pts(2, i) - closest_v%y) * ny + (pts(3, i) - closest_v%z) * nz
+            if (side < 0._R8P) d2 = -d2
          endif
+      endif
+      if (best_facet == 0 .or. abs(d2) > cutoff) then
+         d2 = sign(cutoff, d2)
+         best_facet = 0 ; region = 0
+         closest_v%x = point_i%x ; closest_v%y = point_i%y ; closest_v%z = point_i%z
+         nx = 0._R8P ; ny = 0._R8P ; nz = 0._R8P
+      endif
+      if (signed_ .and. fwn) then
+         omega = bvh_winding_number_oac(node_p, payload_p, wn_p, point_i%x, point_i%y, point_i%z, beta2)
+         if (omega / WN_FOUR_PI > 0.5_R8P) d2 = -d2
       endif
       dd(i) = d2
       cpl(1, i) = closest_v%x ; cpl(2, i) = closest_v%y ; cpl(3, i) = closest_v%z
@@ -3622,7 +3709,7 @@ contains
    if (present(a)) bad = size(a) /= n
    endfunction bad_size
 
-   subroutine closest_with_region(self, point, d2, facet, region, closest)
+   subroutine closest_with_region(self, point, d2, facet, region, closest, limit2)
    !< Squared distance, closest facet, Voronoi region and closest point (issue #37): the traversal
    !< of the pseudo-normal path of `compute_distance` (tree, or brute force when disabled), then
    !< the closest point on the winning facet. Non-empty surface.
@@ -3634,10 +3721,12 @@ contains
    type(vector_R8P),         intent(out) :: closest !< Closest point.
    real(R8P)                             :: dd      !< Recomputed squared distance (discarded).
 
+   real(R8P), optional, intent(in) :: limit2
+
    closest = point
    if (self%aabb%get_is_initialized() .and. self%aabb%get_use_index()) then
       call self%aabb%distance_tree_with_region(facet=self%facet, point=point, distance=d2, closest_facet=facet, &
-                                               closest_region=region)
+                                               closest_region=region, max_distance2=limit2)
    else
       call brute_force_with_region(self, point, d2, facet, region)
    endif
