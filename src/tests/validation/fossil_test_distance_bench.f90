@@ -101,6 +101,7 @@ use fossil_swept_3d_compare, only : swept_cells_3d_mismatches
 use fossil,              only : piece_map_3d_t
 use fossil_piece_map_compare, only : piece_map_3d_mismatches
 
+use fossil_band_bench, only : band_bench
 implicit none
 
 type(surface_stl_object)      :: surface
@@ -170,6 +171,14 @@ integer(I4P), parameter       :: N_SAMPLE_MAX = 200_I4P    !< Sub-sample size fo
 !$ integer, external          :: omp_get_max_threads       !< OpenMP runtime thread-count query (only declared under -fopenmp).
 
 ! ---- arguments ---------------------------------------------------------------
+call get_environment_variable("FOSSIL_BAND_TIMING",env_value,status=env_status)
+if (env_status==0 .and. trim(env_value)=="1") then
+   call surface%load_from_file(file_name="src/tests/cube-02.stl",guess_format=.true.)
+   call band_bench(surface=surface)
+   call surface%load_from_file(file_name="src/tests/dragon.stl",guess_format=.true.)
+   call band_bench(surface=surface)
+   stop
+endif
 argc = command_argument_count()
 if (argc >= 1) then
    call get_command_argument(1, stl_path)

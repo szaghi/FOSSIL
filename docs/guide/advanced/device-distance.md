@@ -489,3 +489,16 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
   IEEE Symposium on Interactive Ray Tracing, 2007. The bucketed SAH build.
 - OpenACC-Standard.org, *The OpenACC Application Programming Interface*,
   version 3.4, 2025. Data clauses (§2.6–2.7) and `routine` (§2.15).
+
+## Timing rich batch queries
+
+The [near-wall benchmark](./ib-queries#reproducing-the-near-wall-workload)
+prints elapsed seconds for the host (backend 1) and the device wrapper
+(backend 2). Without OpenACC the latter runs the host twin. Modes 1–3
+request unsigned, pseudo-normal and fast winding distances respectively.
+Output sets 1–3 request distance alone, add foot and normal, then add
+element and body IDs. The geometry is mapped once per case. Full call
+times include point transfers and returning results, with a warm-up and
+a wait before stopping the clock. Comparing unsigned with FWN estimates
+the added classification cost. The pseudo-normal sign uses the nearest
+element and cannot be timed as an independent traversal.

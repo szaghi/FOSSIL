@@ -63,6 +63,7 @@ use fossil, only : transfer_to_closure, transfer_to_samples, samples_to_vertices
 use fossil, only : piece_bodies_t, merge_posed_bodies, cut_cells_2d_bodies
 use fossil_cut_cells_compare, only : piece_bodies_mismatches
 
+use fossil_band_bench, only : band_bench
 implicit none
 
 real(R8P), parameter      :: PI = acos(-1._R8P)
@@ -73,6 +74,16 @@ character(64)             :: env_value
 integer(I4P)              :: n, k, env_status, nt, kc
 logical                   :: ok
 
+call get_environment_variable("FOSSIL_BAND_TIMING",env_value,status=env_status)
+if (env_status==0 .and. trim(env_value)=="1") then
+   call c%adopt_loops(u=[0._R8P,1._R8P,1._R8P,0._R8P],v=[0._R8P,0._R8P,1._R8P,1._R8P],loop_sizes=[4_I4P])
+   call band_bench(curve=c)
+   allocate(u(2000),v(2000))
+   call naca0012(1000_I4P,u,v)
+   call c%adopt_loops(u=u,v=v,loop_sizes=[2000_I4P])
+   call band_bench(curve=c)
+   stop
+endif
 n = 64
 if (command_argument_count() >= 1) then
    call get_command_argument(1, arg)

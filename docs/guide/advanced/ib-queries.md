@@ -364,3 +364,19 @@ The cylinder's only feature edges at the default 30 degrees are its 96 rim edges
 seam. Halfway up the side wall, a point 0.0208 from the wall is 0.4796 from the nearest feature: there the wall is
 smooth, and a solver can keep its regular closure.
 
+
+## Reproducing the near-wall workload
+
+Set `FOSSIL_BAND_TIMING=1` when running `exe/fossil_test_curve_bench` and
+`exe-validation/fossil_test_distance_bench` from the repository root.
+This selects a square and NACA 0012 in 2-D, a cube and dragon in 3-D.
+Each case uses 4096 points. Layout 1 spans the bounding box enlarged by
+50%. Layout 2 places two levels of blocks across the low x face of the
+box, including the outer rows as ghost cells. The x spacing halves at
+the finer level. The fixture uses a body-to-world scale of two and an
+extension reach of three x spacings per level.
+
+The log reports solid points within reach, deeper solid points and
+exterior points separately. It also counts disagreements between the
+pseudo-normal and fast winding classifications. These synthetic blocks
+exercise the selection rule independently of the flow solver.
