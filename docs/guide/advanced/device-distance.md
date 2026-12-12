@@ -110,14 +110,15 @@ stderr; a later `distance_many_device` then refuses too (see below).
 ### Query
 
 ```fortran
-call surface%distance_many_device(points, distances, is_signed, sign_algorithm, is_square_root, status)
+call surface%distance_many_device(points, distances, is_signed, sign_algorithm, is_square_root, status, pose)
    class(surface_stl_object), intent(inout), target   :: self
    type(vector_R8P),          intent(in)              :: points(:)
-   real(R8P),                 intent(out)             :: distances(:)  ! caller-allocated, size(points)
+   real(R8P),                 intent(out)             :: distances(:)    ! caller-allocated, size(points)
    logical,                   intent(in),  optional   :: is_signed       ! default .false.
    integer(I4P),              intent(in),  optional   :: sign_algorithm  ! SIGN_PSEUDO_NORMAL (default) or SIGN_FAST_WINDING_NUMBER
    logical,                   intent(in),  optional   :: is_square_root  ! default .false. (d²)
    integer(I4P),              intent(out), optional   :: status          ! STATUS_OK / STATUS_INVALID_INPUT
+   type(rigid_pose_t),        intent(in),  optional   :: pose            ! world-frame points
 ```
 
 The arguments mirror `distance_many`, so a caller switches between host
@@ -150,6 +151,39 @@ figure shows the plane where they differ most.
   on the device.` to stderr). `distance_many` on the CPU accepts all four
   sign algorithms.
 
+### Rich query
+
+```fortran
+call surface%query_many_device(points, distances, closest_points, facets, features, feature_indexes, &
+                               normals, bodies, is_signed, sign_algorithm, status, pose, feature_distances, &
+                               patches, principal_curvatures, principal_directions, max_distance, beyond)
+   class(surface_stl_object), intent(inout), target   :: self
+   type(vector_R8P),          intent(in)              :: points(:)                     ! [n]
+   real(R8P),                 intent(out)             :: distances(:)                  ! Euclidean [n], signed by default
+   real(R8P),                 intent(out), optional   :: closest_points(:,:)           ! [3, n]
+   integer(I4P),              intent(out), optional   :: facets(:)                     ! closest facet id [n]
+   integer(I4P),              intent(out), optional   :: features(:)                   ! FEATURE_FACE / FEATURE_EDGE / FEATURE_VERTEX [n]
+   integer(I4P),              intent(out), optional   :: feature_indexes(:)            ! local edge or vertex index [n]
+   real(R8P),                 intent(out), optional   :: normals(:,:)                  ! pseudo-normals [3, n]
+   integer(I4P),              intent(out), optional   :: bodies(:)                     ! body id [n]
+   logical,                   intent(in),  optional   :: is_signed                     ! default .true.
+   integer(I4P),              intent(in),  optional   :: sign_algorithm                ! SIGN_PSEUDO_NORMAL (default) or SIGN_FAST_WINDING_NUMBER
+   integer(I4P),              intent(out), optional   :: status                        ! STATUS_OK / STATUS_INVALID_INPUT
+   type(rigid_pose_t),        intent(in),  optional   :: pose                          ! world-frame points and outputs
+   real(R8P),                 intent(out), optional   :: feature_distances(:)          ! [n], build_features then enter_device first
+   integer(I4P),              intent(out), optional   :: patches(:)                    ! patch id [n], host lookup from facet ids
+   real(R8P),                 intent(out), optional   :: principal_curvatures(:,:)     ! k1 >= k2 [2, n], build_curvature then enter_device first
+   real(R8P),                 intent(out), optional   :: principal_directions(:,:,:)   ! d1, d2 [3, 2, n], build_curvature then enter_device first
+   real(R8P),                 intent(in),  optional   :: max_distance                  ! positive closed-band radius
+   logical,                   intent(out), optional   :: beyond(:)                     ! [n], true where |d| > max_distance
+```
+
+`query_many_device` is the device twin of `query_many` (see [Immersed-boundary queries](/guide/advanced/ib-queries)):
+every output matches `query_many` bit for bit, and unlike `distance_many_device` its `distances` are always Euclidean
+and signed by default (`is_signed=.true.`). `curve_object%query_many_device` is the 2-D twin (`segments` and
+`vertices` instead of `facets`, `features` and `feature_indexes`, plus `feature_angle`). For the `query_many` outputs
+that stay on the CPU (`curvatures`, `ambiguous`, `second_foot_points`), see [Known limitations](#known-limitations).
+
 ### Release
 
 ```fortran
@@ -178,10 +212,11 @@ The `local_nvf` varset sets the GPU compute capability (`$NVF_CC`, default
 [Installation](/guide/installation).
 
 Under every other build (gfortran, Intel) the OpenACC directives are inert
-comments: the three procedures still exist, `enter_device` only sets the
-residency flag, and `distance_many_device` runs its loop **serially on the
-host** with the same results. Code written against the device API therefore
-builds and runs everywhere, and only goes faster where nvfortran is used.
+comments: the device procedures still exist, `enter_device` only sets the
+residency flag, and `distance_many_device` and `query_many_device` run their
+loops **serially on the host** with the same results. Code written against the
+device API therefore builds and runs everywhere, and only goes faster where
+nvfortran is used.
 
 ## Example
 
@@ -426,9 +461,27 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
   adjustable on the device). Its measured error at β = 2 is at most
   8.7e-3 (bunny), so it can flip a sign only where the exact winding number
   is within that margin of 0.5: on the surface itself, or across a hole.
-- **Distances only.** `compute_distance`'s richer outputs (closest facet,
-  edge, vertex), ray queries and the winding-number value itself have no
-  device version: the winding number is used only for the sign.
+- **CPU-only query outputs and operations.** Batch rich queries run on the
+  device through `query_many_device`, which returns `distances` together with
+  the optional outputs `closest_points`, `facets`, `features`,
+  `feature_indexes`, `normals`, `bodies`, `patches`, `feature_distances`
+  (after `build_features` and `enter_device`), `principal_curvatures` and
+  `principal_directions` (after `build_curvature` and `enter_device`),
+  `beyond` (with `max_distance`), and `status` (`curve_object%query_many_device`
+  is the 2-D twin with `segments` and `vertices`). The following stay
+  CPU-only:
+  - single-point `compute_distance` and `query_point` (batch through
+    `distance_many_device` or `query_many_device`);
+  - mean and Gaussian `curvatures` `(H, K)` in `query_many` (use
+    `principal_curvatures` and `principal_directions` on the device);
+  - the medial-axis tie outputs `ambiguous` and `second_foot_points`, with
+    `rel_tolerance` and `foot_tolerance`
+    ([issue #119](https://github.com/szaghi/FOSSIL/issues/119));
+  - general ray queries (`intersect_ray_first`, `intersect_ray_all`; segment
+    visibility for probes and image points runs on the device via
+    `probe_many_device` and `image_points_device`);
+  - the winding-number value itself (`winding_number`, `winding_number_many`):
+    on the device the fast winding number is used only for the sign.
 - **No automatic coherence.** The device copy is a snapshot taken by
   `enter_device`, and nothing checks that it is still current. Operations
   that rebuild the tree (`analyze` and the procedures that call it:
@@ -469,6 +522,8 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
 
 - [Distance and point-in-polyhedron queries](/guide/features#distance-and-point-in-polyhedron-queries):
   the CPU `distance` / `distance_many` API and the sign algorithms.
+- [Immersed-boundary queries](/guide/advanced/ib-queries):
+  `query_many` and `query_many_device`, probes, image points and distance bands.
 - [AABB acceleration](/guide/features#aabb-acceleration): the BVH and octree tree kinds.
 - [Installation](/guide/installation): the `static-nvidia` / `tests-nvidia`
   modes and the nvfortran version requirement.
