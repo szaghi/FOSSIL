@@ -516,3 +516,16 @@ the largest box extent. Index 5 uses the maximum extension reach in body
 units. For pseudo-normal output set 2 this last pair includes the second
 host query on the selected solid points. Compare the saving with its
 spread before interpreting a small difference.
+
+![The dragon benchmark mesh with self-intersections highlighted around its head and feet.](../../examples/images/ref-self-intersection-dragon.svg){.fossil-figure}
+
+Compare timings **within the same sign mode**. On the dragon shown
+above, pseudo-normal and fast winding signs disagreed at 71 of the
+4096 near-wall points in layout 2. Changing classifiers changes which
+points the solver treats as solid.
+
+For example, on an NVIDIA A30 with nvfortran 26.9, the 5% band excluded
+3612 points from the rich geometry calculation. With foot and normal
+outputs, the unsigned batch took 4.55 ms without the band and 2.51 ms
+with it. The fast winding batch still classified those points and took
+19.38 ms and 18.83 ms respectively.

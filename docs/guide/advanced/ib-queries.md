@@ -376,6 +376,13 @@ box, including the outer rows as ghost cells. The x spacing halves at
 the finer level. The fixture uses a body-to-world scale of two and an
 extension reach of three x spacings per level.
 
+![A slice through a cube with cut cells labelled 0 and successive layers numbered inward in teal and outward in orange.](../../examples/images/ck-tag-block.svg){.fossil-figure}
+
+The cube slice illustrates how to count layers from a cut cell. The
+benchmark converts the reach to a physical distance on each level.
+At the finer spacing, three layers cover half the width. Near corners,
+the layer count alone cannot determine the Euclidean distance to the wall.
+
 The log reports solid points within reach, deeper solid points and
 exterior points separately. It also counts disagreements between the
 pseudo-normal and fast winding classifications. These synthetic blocks
@@ -394,6 +401,13 @@ equal to the radius, all requested outputs are valid, including any
 second foot found within the usual ambiguity tolerance. Beyond the band,
 the magnitude is clipped to the radius and the requested sign is preserved.
 The mask distinguishes these cases even though the magnitudes coincide.
+
+![The unsigned distance to a cube wall rises to a plateau at 0.25 on both sides of the wall.](../../examples/images/ck-wall-distance.svg){.fossil-figure}
+
+Consider the unsigned profile above with `max_distance=0.25_R8P`.
+At the start of the plateau, a point exactly 0.25 from the wall has
+a valid foot and `beyond=.false.`. A point 0.30 away returns the same
+distance of 0.25, but `beyond=.true.` and no valid foot.
 
 | Output beyond the band | Returned value |
 |---|---|
