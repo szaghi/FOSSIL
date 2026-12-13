@@ -17,9 +17,8 @@ program fossil_test_cut_moments_order
 !<    wetted area, zeroth face moment = face fraction x face area (1e-14 of the face; 2.4e-15 over the three); first
 !<    moments = volume x scaled centroid offset (1e-14 of the cell; 1.8e-16); the four-squares cell in closed form
 !<    (1e-14; 5.6e-17);
-!< 3. a cell that runs out of sub-interval or loop slots is reported open (`closed` false), every other cell closed,
-!<    instead of an out-of-bounds write: 132 square holes in one cell (528 loop pieces > 512: `loopp`), and 488
-!<    crossings of the cell's edge plus 30 triangular holes (the hole slots pass 512: `par`, `acc`, ...).
+!< 3. all cells close and conserve fluid area beyond the old workspace limits: 132 square holes in one cell
+!<    (528 loop pieces) and 488 crossings of a cell edge plus 30 triangular holes.
 
 use fossil,              only : surface_stl_object, curve_object, cut_cells_2d_t
 use fossil_cut_cells_3d, only : cut_cells_3d_t, cut_cells_3d
@@ -37,9 +36,9 @@ type(surface_stl_object)  :: s
 real(R8P)                 :: cu(4, 4), cv(4, 4), u(16), v(16), cx(4), cy(4), g(4)
 real(R8P), parameter      :: g3(5) = [-1._R8P, 0._R8P, 1._R8P, 2._R8P, 3._R8P]   !< 3-D y, z grid.
 real(R8P), parameter      :: g3x(4) = [-0.37_R8P, 0.13_R8P, 0.61_R8P, 1.29_R8P] !< 3-D x grid.
-real(R8P)                 :: err(7), m2ref(6), w2ref(6), m3ref(10)
+real(R8P)                 :: err(6), m2ref(6), w2ref(6), m3ref(10)
 integer(I4P)              :: p(4), a, b, d, e, k, n, norders, nfirst
-logical                   :: ok, first
+logical                   :: ok, first, holes_ok
 
 cx = [0._R8P, 1._R8P, 1._R8P, 0._R8P] ; cy = [0._R8P, 0._R8P, 1._R8P, 1._R8P]
 do k = 1, 4
@@ -93,10 +92,9 @@ call check3(.false.)
 print '(A,I0)', 'loop orders: ', norders
 print '(A,6ES10.2)', 'max errors (2-D zeroth, 2-D closed form, 2-D orders, 3-D zeroth, 3-D closed form, '// &
    '3-D first): ', err(1:6)
-! 3. slot overflows
-call many_holes(err(7))
-print '(A,I0)', 'overflow cells not open or other cells open: ', nint(err(7))
-ok = ok .and. norders == 24 .and. all(err(1:6) <= TOL) .and. err(7) == 0._R8P
+! 3. closure and fluid area beyond the former workspace limits
+call many_holes(holes_ok)
+ok = ok .and. norders == 24 .and. all(err <= TOL) .and. holes_ok
 print '(A,L1)', 'Are all tests passed? ', ok
 
 contains
@@ -184,16 +182,16 @@ contains
    f%vertex(3) = vector_R8P(p3(1), p3(2), p3(3))
    endsubroutine tri
 
-   subroutine many_holes(bad)
-   !< Check 3: a solid square [0.5, 2.5]^2 on the grid [0, 3]^2 with holes in the cell (2, 2); bad counts the failures.
-   real(R8P),    intent(out) :: bad
+   subroutine many_holes(passed)
+   !< Check 3: a solid square [0.5, 2.5]^2 on the grid [0, 3]^2 with holes in the cell (2, 2).
+   logical,       intent(out) :: passed
    real(R8P),    allocatable :: uu(:), vv(:)
    integer(I4P), allocatable :: ls(:)
    real(R8P)                 :: gg(4), a0, b0
    integer(I4P)              :: ih, jh, kz, nv
    integer(I4P), parameter   :: KZIG = 489 !< Zigzag vertices inside x in (1, 2) (488 crossings of y = 1).
 
-   bad = 0._R8P ; gg = [0._R8P, 1._R8P, 2._R8P, 3._R8P]
+   gg = [0._R8P, 1._R8P, 2._R8P, 3._R8P]
    ! a. 132 square holes (12 x 11), side 0.02, clockwise: 528 loop pieces in one cell
    allocate(uu(4 + 4 * 132), vv(4 + 4 * 132), ls(133))
    uu(1:4) = [0.5_R8P, 2.5_R8P, 2.5_R8P, 0.5_R8P] ; vv(1:4) = [0.5_R8P, 0.5_R8P, 2.5_R8P, 2.5_R8P] ; ls(1) = 4 ; nv = 4
@@ -206,10 +204,9 @@ contains
    enddo
    call c%adopt_loops(u=uu, v=vv, loop_sizes=ls)
    call c%cut_cells(gg, gg, c2, moments_order=2_I4P)
-   call tally(bad)
+   passed = check_hole_grid('square holes', 9._R8P - 4._R8P + 132 * 0.02_R8P ** 2)
    deallocate(uu, vv, ls)
-   ! b. the bottom of the solid zigzags across y = 1 inside the cell (KZIG - 1 crossings: under the 508 sub-intervals),
-   !    then 30 triangular holes (90 loop pieces): the hole slots overflow the 512 sub-intervals
+   ! b. the bottom zigzags across y = 1 inside the cell (KZIG - 1 crossings), with 30 triangular holes
    allocate(uu(4 + KZIG + 3 * 30), vv(4 + KZIG + 3 * 30), ls(31))
    uu(1) = 0.5_R8P ; vv(1) = 1.005_R8P ; nv = 1
    do kz = 1, KZIG
@@ -227,18 +224,18 @@ contains
    enddo
    call c%adopt_loops(u=uu(1:nv), v=vv(1:nv), loop_sizes=ls)
    call c%cut_cells(gg, gg, c2, moments_order=2_I4P)
-   call tally(bad)
+   ! The alternating zigzag has mean height 1 over the width 2. Each hole is a right triangle.
+   if (.not. check_hole_grid('zigzag and triangular holes', 9._R8P - 3._R8P + 30 * 0.05_R8P ** 2 / 2)) passed = .false.
    endsubroutine many_holes
 
-   subroutine tally(bad)
-   !< The cell (2, 2) must be open, every other cell closed.
-   real(R8P), intent(inout) :: bad
-   integer(I4P)             :: ic, jc
+   logical function check_hole_grid(label, fluid_area) result(passed)
+   !< Every cell must close and the sum of its fluid pieces must agree with the area from the input geometry.
+   character(*), intent(in) :: label
+   real(R8P),    intent(in) :: fluid_area
+   real(R8P)                :: area_error
 
-   do jc = 1, 3
-      do ic = 1, 3
-         if (c2%closed(ic, jc) .eqv. (ic == 2 .and. jc == 2)) bad = bad + 1._R8P
-      enddo
-   enddo
-   endsubroutine tally
+   area_error = abs(sum(c2%piece_area) - fluid_area) / fluid_area
+   passed = all(c2%closed) .and. area_error <= TOL
+   print '(A,A,I0,A,ES10.2)', label, ': open cells ', count(.not. c2%closed), ', relative fluid area error ', area_error
+   endfunction check_hole_grid
 endprogram fossil_test_cut_moments_order
