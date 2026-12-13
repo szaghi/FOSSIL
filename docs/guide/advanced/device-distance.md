@@ -461,6 +461,16 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
   adjustable on the device). Its measured error at β = 2 is at most
   8.7e-3 (bunny), so it can flip a sign only where the exact winding number
   is within that margin of 0.5: on the surface itself, or across a hole.
+- **Medial-axis ties.** The surface's `query_many_device` accepts either
+  `ambiguous(n)` or `second_foot_points(3,n)` and the optional tolerances
+  `rel_tolerance` (default `1e-6`) and `foot_tolerance` (default `1e-9` of the
+  bounding-box diagonal). It searches for a distinct second foot after fixing
+  the primary winner. A unique winner returns that foot twice. A point outside
+  `max_distance` returns the input point as the second foot and a false flag.
+  An in-band winner can tie with a foot just outside the band. With `pose`,
+  both feet are in the caller's frame. For already mapped body-frame query
+  arrays, `second_feet_present` consumes the distances, feet and facet IDs
+  from `query_points_present` and writes both outputs on the device.
 - **CPU-only query outputs and operations.** Batch rich queries run on the
   device through `query_many_device`, which returns `distances` together with
   the optional outputs `closest_points`, `facets`, `features`,
@@ -474,9 +484,6 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
     `distance_many_device` or `query_many_device`);
   - mean and Gaussian `curvatures` `(H, K)` in `query_many` (use
     `principal_curvatures` and `principal_directions` on the device);
-  - the medial-axis tie outputs `ambiguous` and `second_foot_points`, with
-    `rel_tolerance` and `foot_tolerance`
-    ([issue #119](https://github.com/szaghi/FOSSIL/issues/119));
   - general ray queries (`intersect_ray_first`, `intersect_ray_all`; segment
     visibility for probes and image points runs on the device via
     `probe_many_device` and `image_points_device`);

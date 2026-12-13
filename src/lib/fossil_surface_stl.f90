@@ -265,6 +265,7 @@ type :: surface_stl_object
       procedure, pass(self) :: query_point                     !< Rich query of one point (issue #37).
       procedure, pass(self) :: query_many_device               !< query_many on the device (issue #37).
       procedure, pass(self) :: query_points_present            !< The query_many_device kernel on present arrays (#109).
+      procedure, pass(self) :: second_feet_present !< Secondary feet on present arrays (issue #119).
       procedure, pass(self) :: is_curvature_built              !< build_curvature ran on the current facets (#109).
       procedure, pass(self) :: is_curvature_on_device          !< The shape operator is mapped on the device (#109).
       generic               :: probe_many => probe_many_one, probe_many_multi !< Probe points along the normal, with
@@ -1920,7 +1921,7 @@ contains
    !< caller-allocated: `closest_points(3, n)`, `normals(3, n)`, the others `(n)`. Bit-exact with
    !< `query_point`. `status = STATUS_INVALID_INPUT` on a size mismatch.
    !<
-   !< Multiple foot points (issue #37 step 7, CPU only): `ambiguous(i)` is true when another facet has
+   !< Multiple foot points (issue #37 step 7): `ambiguous(i)` is true when another facet has
    !< its closest point farther than `foot_tolerance` (default 1e-9 of the box diagonal) from the
    !< foot point and its distance within (1 + `rel_tolerance`) (default 1e-6) of the minimum: a point
    !< on or near the medial axis, a thin gap. `second_foot_points(:, i)` is that facet's closest point
@@ -2696,21 +2697,13 @@ contains
 
    recursive subroutine query_many_device(self, points, distances, closest_points, facets, features, feature_indexes, &
                                           normals, bodies, is_signed, sign_algorithm, status, pose, feature_distances, &
-                                         patches, principal_curvatures, principal_directions, max_distance, beyond)
-   !< `query_many` on the device (issue #37): same arguments, outputs and defaults.
-   !<
-   !< Requires `enter_device` (else STATUS_INVALID_INPUT and a stderr message). The kernel always
-   !< computes every output into local arrays (an absent optional cannot be referenced in device
-   !< code); the requested ones are copied out on the host (the kernel is `query_points_present`). The loop body is the one of
-   !< `distance_many_device` (BVH traversal with region, closest point recomputed by
-   !< `triangle_point_distance`, pseudo-normal or fast-winding-number sign), keeping what it
-   !< already computes; #20 rules (pointer aliases, `_oac` routines). SIGN_PSEUDO_NORMAL or
-   !< SIGN_FAST_WINDING_NUMBER only. Validated on the host (tests-gnu, directives inert); the GPU
-   !< validation is pending.
-   !< `principal_curvatures(2, n)`, `principal_directions(3, 2, n)` (roadmap #109 WP1 step 03): `build_curvature`, then
-   !< `enter_device` (else STATUS_INVALID_INPUT and a stderr message); a second kernel runs
-   !< `fossil_shape_operator%foot_principal_oac` on the feet, normals and facets of the first, on the mapped `curv_k`,
-   !< `curv_d`, `curv_vid`, `tri_vertices`: the bits of `query_many`.
+                                         patches, principal_curvatures, principal_directions, max_distance, beyond, &
+                                            ambiguous, second_foot_points, rel_tolerance, foot_tolerance)
+   !< Rich batch queries on the device (issues #37 and #119). Requires enter_device.
+   !< Both tie outputs and tolerances match query_many. Request either output to run the secondary
+   !< search after the primary launch. The output arrays are copied back to the caller.
+   !< Supports pseudo-normal or fast winding number signs. Principal curvatures and directions require
+   !< build_curvature before enter_device and use a separate kernel.
    class(surface_stl_object), intent(inout), target :: self               !< Surface (target: device aliases).
    type(vector_R8P),          intent(in)            :: points(:)          !< Query points [n].
    real(R8P),                 intent(out)           :: distances(:)       !< Distances [n].
@@ -2744,6 +2737,12 @@ contains
 
    real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
    logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   logical, optional, intent(out) :: ambiguous(:) !< A distinct second foot within tolerance [n].
+   real(R8P), optional, intent(out) :: second_foot_points(:,:) !< Second foot, or the primary foot [3, n].
+   real(R8P), optional, intent(in) :: rel_tolerance, foot_tolerance !< Same defaults as query_many.
+   logical, allocatable :: tie(:)
+   real(R8P), allocatable :: second(:,:)
+   logical :: want_ties
    real(R8P) :: radius
    logical, allocatable :: far(:)
 
@@ -2760,7 +2759,9 @@ contains
                                   patches=patches, &
                                   feature_distances=feature_distances, principal_curvatures=principal_curvatures, &
                                   principal_directions=principal_directions, &
-                           max_distance=max_distance, beyond=far)
+                           max_distance=max_distance, beyond=far, ambiguous=ambiguous, &
+                                  second_foot_points=second_foot_points, rel_tolerance=rel_tolerance, &
+                                  foot_tolerance=foot_tolerance)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
@@ -2768,9 +2769,11 @@ contains
       do i = 1_I4P, n
          if (far(i)) then
             if (present(closest_points)) closest_points(:, i) = [points(i)%x, points(i)%y, points(i)%z]
+            if (present(second_foot_points)) second_foot_points(:, i) = [points(i)%x, points(i)%y, points(i)%z]
             cycle
          endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
+         if (present(second_foot_points)) second_foot_points(:, i) = to_world(pose, second_foot_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
          if (present(principal_directions)) then
             principal_directions(:, 1, i) = rotate(pose, principal_directions(:, 1, i))
@@ -2797,6 +2800,8 @@ contains
    n = size(points, kind=I4P)
    bad = size(distances, kind=I4P) /= n
    if (present(closest_points)) bad = bad .or. size(closest_points, 1) /= 3 .or. size(closest_points, 2) /= n
+   if (present(ambiguous)) bad = bad .or. size(ambiguous) /= n
+   bad = bad .or. bad_shape3(second_foot_points, n)
    if (present(normals)) bad = bad .or. size(normals, 1) /= 3 .or. size(normals, 2) /= n
    if (present(facets)) bad = bad .or. size(facets) /= n
    if (present(features)) bad = bad .or. size(features) /= n
@@ -2826,9 +2831,18 @@ contains
    do i = 1_I4P, n
       pts(1, i) = points(i)%x ; pts(2, i) = points(i)%y ; pts(3, i) = points(i)%z
    enddo
+   want_ties = present(ambiguous) .or. present(second_foot_points)
+   if (want_ties) allocate(tie(n), second(3, n))
    !$acc data copyin(pts) copyout(dd, cpl, nml, fcl, ftl, fil, bdl)
    call self%query_points_present(n, pts, signed_, fwn, dd, cpl, nml, fcl, ftl, fil, bdl, radius)
+   if (want_ties) then
+      !$acc data copyout(tie, second)
+      call self%second_feet_present(n, pts, dd, cpl, fcl, tie, second, rel_tolerance, foot_tolerance)
+      !$acc end data
+   endif
    !$acc end data
+   if (present(ambiguous)) ambiguous = tie
+   if (present(second_foot_points)) second_foot_points = second
    if (present(beyond)) beyond = fcl == 0_I4P
    if (present(feature_distances)) then
       fseg_p => self%feature_seg ; fbox_p => self%feature_box ; flink_p => self%feature_link
@@ -2970,6 +2984,43 @@ contains
       fil(i) = abs(region)
    enddo
    endsubroutine query_points_present
+
+   subroutine second_feet_present(self, n, pts, dd, cpl, winners, ambiguous, second, rel_tolerance, foot_tolerance)
+   !< Secondary search using the primary query's resident points, distances, feet and winning element IDs.
+   !< The geometry and all input and output arrays must be present. A zero winner returns the primary foot
+   !< and a false flag. Tolerances, distances and feet are in the body frame.
+   class(surface_stl_object), intent(in), target :: self !< Mapped surface.
+   integer(I4P), intent(in) :: n !< Batch size.
+   real(R8P), intent(in) :: pts(3, n), dd(n), cpl(3, n) !< Primary query point, distance and foot.
+   integer(I4P), intent(in) :: winners(n) !< Primary element IDs.
+   logical, intent(inout) :: ambiguous(n) !< Tie flags (present).
+   real(R8P), intent(inout) :: second(3, n) !< Secondary feet (present).
+   real(R8P), optional, intent(in) :: rel_tolerance, foot_tolerance !< Same defaults as query_many.
+   real(R8P) :: rel, foot !< Resolved tolerances.
+   type(aabb_node_object), pointer :: nodes(:) !< Alias of the mapped nodes.
+   type(facet_distance_payload), pointer :: payload(:) !< Alias of the mapped payload.
+   type(vector_R8P) :: point, cp1, cp2 !< Per-query vectors.
+   integer(I4P) :: i !< Query index.
+
+   if (n < 1_I4P) return
+   rel = 1.e-6_R8P ; if (present(rel_tolerance)) rel = rel_tolerance
+   foot = 1.e-9_R8P * vnorm(self%bmax - self%bmin)
+   if (present(foot_tolerance)) foot = foot_tolerance
+   nodes => self%aabb%node ; payload => self%aabb%payload
+   !$acc parallel loop default(present) present(nodes, payload, pts, dd, cpl, winners, ambiguous, second) &
+   !$acc& private(point, cp1, cp2) firstprivate(rel, foot)
+   do i = 1_I4P, n
+      ambiguous(i) = .false.
+      if (winners(i) > 0_I4P) then
+         point%x = pts(1, i) ; point%y = pts(2, i) ; point%z = pts(3, i)
+         cp1%x = cpl(1, i) ; cp1%y = cpl(2, i) ; cp1%z = cpl(3, i)
+         call second_foot_oac(nodes, payload, point, cp1, dd(i)**2, rel, foot, ambiguous(i), cp2)
+         second(1, i) = cp2%x ; second(2, i) = cp2%y ; second(3, i) = cp2%z
+      else
+         second(1, i) = cpl(1, i) ; second(2, i) = cpl(2, i) ; second(3, i) = cpl(3, i)
+      endif
+   enddo
+   endsubroutine second_feet_present
 
    subroutine probe_many_one(self, points, lengths, probe_points, visible, foot_points, normals, status, patches, pose)
    !< Probe points (issue #37): for each point, the point at distance lengths(i) along the
@@ -3506,38 +3557,17 @@ contains
    real(R8P),                intent(in)  :: foot_tol !< Foot separation.
    logical,                  intent(out) :: found    !< A second foot point exists.
    type(vector_R8P),         intent(out) :: cp2      !< Second foot point (cp1 if none).
-   integer(I4P)                          :: stack(256), sp, cur, lc, rc, k, idx, f, region !< Work.
+   integer(I4P)                          :: f, region !< Work.
    real(R8P)                             :: bound, d2 !< Work.
-   type(vector_R8P)                      :: c, v1, e12, e13 !< Work.
+   type(vector_R8P)                      :: c !< Work.
 
    found = .false. ; cp2 = cp1
    if (self%facets_number == 0_I4P) return
-   bound = (1._R8P + rel)**2 * d1sq
    if (self%aabb%get_tree_kind() == AABB_TREE_SAH_BVH .and. allocated(self%aabb%node) .and. &
        allocated(self%aabb%payload)) then
-      sp = 1_I4P ; stack(1) = 0_I4P
-      do while (sp > 0_I4P)
-         cur = stack(sp) ; sp = sp - 1_I4P
-         if (bvh_box_distance_sq_oac(self%aabb%node(cur), point%x, point%y, point%z) > bound) cycle
-         do k = 0_I4P, bvh_payload_count_oac(self%aabb%node(cur)) - 1_I4P
-            idx = bvh_payload_first_oac(self%aabb%node(cur)) + k
-            v1  = vector_R8P(self%aabb%payload(idx)%v1(1),  self%aabb%payload(idx)%v1(2),  self%aabb%payload(idx)%v1(3))
-            e12 = vector_R8P(self%aabb%payload(idx)%e12(1), self%aabb%payload(idx)%e12(2), self%aabb%payload(idx)%e12(3))
-            e13 = vector_R8P(self%aabb%payload(idx)%e13(1), self%aabb%payload(idx)%e13(2), self%aabb%payload(idx)%e13(3))
-            call triangle_point_distance(v1=v1, e12=e12, e13=e13, a=self%aabb%payload(idx)%a, b=self%aabb%payload(idx)%b, &
-                                         c=self%aabb%payload(idx)%c, det=self%aabb%payload(idx)%det, point=point, &
-                                         distance=d2, closest=c, region=region)
-            call consider(d2, c)
-         enddo
-         lc = bvh_left_child_oac(self%aabb%node(cur)) ; rc = bvh_right_child_oac(self%aabb%node(cur))
-         if (rc > 0_I4P .and. sp < size(stack)) then
-            sp = sp + 1_I4P ; stack(sp) = rc
-         endif
-         if (lc > 0_I4P .and. sp < size(stack)) then
-            sp = sp + 1_I4P ; stack(sp) = lc
-         endif
-      enddo
+      call second_foot_oac(self%aabb%node, self%aabb%payload, point, cp1, d1sq, rel, foot_tol, found, cp2)
    else
+      bound = (1._R8P + rel)**2 * d1sq
       do f = 1_I4P, self%facets_number
          call self%facet(f)%compute_distance_with_region(point=point, distance=d2, closest=c, region=region)
          call consider(d2, c)
@@ -3554,6 +3584,51 @@ contains
       found = .true. ; cp2 = cc ; bound = dd
       endsubroutine consider
    endsubroutine second_foot
+
+   pure subroutine second_foot_oac(node, payload, point, cp1, d1sq, rel, foot_tol, found, cp2)
+   !< Search after the primary winner is fixed. Visit the left child first and accept equality
+   !< so the last acceptable candidate at a given distance wins, as in the original CPU search.
+   !$acc routine seq
+   type(aabb_node_object), intent(in) :: node(0:) !< SAH nodes, root at 0.
+   type(facet_distance_payload), intent(in) :: payload(:) !< Flat facet payload.
+   type(vector_R8P), intent(in) :: point, cp1 !< Query point and primary foot.
+   real(R8P), intent(in) :: d1sq, rel, foot_tol !< Squared primary distance and tolerances.
+   logical, intent(out) :: found !< A distinct second foot was found.
+   type(vector_R8P), intent(out) :: cp2 !< Second foot, or cp1 on a miss.
+   integer(I4P) :: stack(128), sp, cur, lc, rc, k, idx, region !< Stack sized to the SAH depth cap.
+   real(R8P) :: bound, d2 !< Running bound and squared candidate distance.
+   type(vector_R8P) :: c, v1, e12, e13, delta !< Candidate and triangle work.
+
+   found = .false.
+   cp2%x = cp1%x ; cp2%y = cp1%y ; cp2%z = cp1%z
+   bound = (1._R8P + rel)**2 * d1sq
+   sp = 1_I4P ; stack(1) = 0_I4P
+   do while (sp > 0_I4P)
+      cur = stack(sp) ; sp = sp - 1_I4P
+      if (bvh_box_distance_sq_oac(node(cur), point%x, point%y, point%z) > bound) cycle
+      do k = 0_I4P, bvh_payload_count_oac(node(cur)) - 1_I4P
+         idx = bvh_payload_first_oac(node(cur)) + k
+         v1%x = payload(idx)%v1(1) ; v1%y = payload(idx)%v1(2) ; v1%z = payload(idx)%v1(3)
+         e12%x = payload(idx)%e12(1) ; e12%y = payload(idx)%e12(2) ; e12%z = payload(idx)%e12(3)
+         e13%x = payload(idx)%e13(1) ; e13%y = payload(idx)%e13(2) ; e13%z = payload(idx)%e13(3)
+         call triangle_point_distance(v1=v1, e12=e12, e13=e13, a=payload(idx)%a, b=payload(idx)%b, &
+                                      c=payload(idx)%c, det=payload(idx)%det, point=point, &
+                                      distance=d2, closest=c, region=region)
+         if (d2 > bound) cycle
+         delta%x = c%x - cp1%x ; delta%y = c%y - cp1%y ; delta%z = c%z - cp1%z
+         if (vnorm(delta) <= foot_tol) cycle
+         found = .true. ; bound = d2
+         cp2%x = c%x ; cp2%y = c%y ; cp2%z = c%z
+      enddo
+      lc = bvh_left_child_oac(node(cur)) ; rc = bvh_right_child_oac(node(cur))
+      if (rc > 0_I4P) then
+         sp = sp + 1_I4P ; stack(sp) = rc
+      endif
+      if (lc > 0_I4P) then
+         sp = sp + 1_I4P ; stack(sp) = lc
+      endif
+   enddo
+   endsubroutine second_foot_oac
 
    function many_args_ok(self, axis, a, b, t0, t1, t, facets, entering, counts, overflow, status) result(good)
    !< Argument check of `line_crossings_many(_device)` (issue #40); outputs zeroed when good.
@@ -3683,6 +3758,7 @@ contains
 
    pure function vnorm(a) result(r)
    !< Euclidean norm of a vector (plain components, no TBP).
+   !$acc routine seq
    type(vector_R8P), intent(in) :: a !< Vector.
    real(R8P)                    :: r !< Norm.
 
