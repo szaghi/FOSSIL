@@ -60,6 +60,12 @@ A test prints `Are all tests passed? T` and exits 0 on success. A false verdict 
 `Are all tests passed? F` and exits non-zero. For a computed verdict, use the same logical value in the output
 and the exit guard, for example `if (.not. ok) error stop 1`. A `fossil_xfail_*` program must fail.
 
+Put the guard immediately after the verdict print. Run `python3 scripts/check_tests.py` to check each verdict in the
+regression sources. Keep the verdict in a single logical variable when the condition is compound. The runner also
+reports FAIL when a regular executable prints a false verdict, even if its exit status is zero.
+`bash scripts/test_run_tests.sh` exercises the source check and runner with fixtures. The CI coverage rule runs
+both checks before the regression build.
+
 ## Fortran Coding Style
 
 - **Clarity over brevity**: `real :: gas_ideal_air` is better than `real :: gia`

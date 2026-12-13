@@ -17,11 +17,10 @@
 #   exe/*_xfail_*   — expected-failure test. MUST exit non-zero
 #                     (e.g. validates an `error stop` path). Exit 0 is treated
 #                     as a regression (XPASS, counted as failure).
-#   exe/*          — regular test. MUST exit 0 and, if the project has a
-#                     `<name>.result` file for it (as the doctests extracted by
-#                     `fobis doctests` have), MUST print that result: output and
-#                     result are compared with leading and trailing white space
-#                     removed, as `fobis doctests` does.
+#   exe/*          — regular test. MUST exit 0 without printing a false test
+#                     verdict. If the project has a `<name>.result` file for the
+#                     executable, its output must also match that file after
+#                     trimming outer white space, as `fobis doctests` does.
 #
 # Output labels (autotools convention):
 #   PASS   regular test passed
@@ -92,10 +91,12 @@ for exe in exe/*; do
       fail=$((fail + 1))
     fi
   else
-    # Regular test: zero exit is success, and the output must match the expected result if there is one.
+    # Check exit status, any explicit verdict, and any expected output.
     reason=''
     if [[ $rc -ne 0 ]]; then
       reason="exit status $rc"
+    elif grep -Eq '^[[:space:]]*Are all tests passed\?[[:space:]]+F[[:space:]]*$' "$tmpout"; then
+      reason="test reported a failed verdict"
     else
       result=$(awk -F/ -v file="$name.result" '$NF==file {print; exit}' "$results")
       if [[ -n "$result" ]]; then
@@ -118,4 +119,4 @@ done
 
 total=$((pass + fail))
 printf "\n${BOLD}%d/%d passed${RESET}\n" "$pass" "$total"
-exit $fail
+exit $((fail > 0))

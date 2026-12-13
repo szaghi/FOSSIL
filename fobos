@@ -385,12 +385,14 @@ rule = tar --xform="s%^%FOSSIL/%" -czf FOSSIL.tar.gz *
 
 [rule-makecoverage]
 help   = Perform coverage analysis
-rule_1 = FoBiS.py rule -ex delexe
-rule_2 = FoBiS.py build -mode tests-gnu-debug -coverage
-rule_3 = ./scripts/run_tests.sh
-rule_4 = ./scripts/check_test_budgets.sh
-rule_5 = rm -f exe/obj/befor64* exe/obj/face* exe/obj/flap* exe/obj/foxy* exe/obj/penf* exe/obj/stringifor* exe/obj/vecfor* exe/obj/vtk*
-rule_6 = ./scripts/compute-coverage.sh
+rule_1 = python3 scripts/check_tests.py
+rule_2 = bash scripts/test_run_tests.sh
+rule_3 = fobis rule --ex delexe
+rule_4 = fobis build --mode tests-gnu-debug --coverage
+rule_5 = ./scripts/run_tests.sh
+rule_6 = ./scripts/check_test_budgets.sh
+rule_7 = rm -f exe/obj/befor64* exe/obj/face* exe/obj/flap* exe/obj/foxy* exe/obj/penf* exe/obj/stringifor* exe/obj/vecfor* exe/obj/vtk*
+rule_8 = ./scripts/compute-coverage.sh
 
 [rule-makecoverage-analysis]
 help   = Perform coverage analysis and saving reports in markdown
