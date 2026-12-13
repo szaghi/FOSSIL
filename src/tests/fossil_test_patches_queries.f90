@@ -13,6 +13,7 @@ use penf,                  only : I4P, I8P, R8P
 use vecfor,                only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 integer(I4P), parameter      :: N = 400
 type(surface_stl_object)     :: s
@@ -56,7 +57,9 @@ call s%image_points(points=pts, images=images, patches=pat4)
 ok3 = all(pat3 == pat) .and. all(pat4 == pat)
 print '(A,L1)', '3. probe_many and image_points patches equal: ', ok3
 
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3
+verdict_ok = ok1 .and. ok2 .and. ok3
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine split(x)

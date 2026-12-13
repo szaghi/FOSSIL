@@ -70,6 +70,7 @@ enddo
 call check(e1 <= 1e-7_R8P, '3-D convex wall: eta = 0 with the projection', e1)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

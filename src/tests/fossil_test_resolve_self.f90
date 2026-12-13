@@ -156,6 +156,7 @@ ok(6) = status == BOOL_STATUS_OK .and. resolved%is_watertight() .and. resolved%i
         abs(resolved%get_volume() - a%get_volume()) < 1.e-12_R8P .and. abs(area(resolved) - area(a)) < 1.e-12_R8P
 print '(A,L1)', '6. three crossing cubes = the boolean chain: ', ok(6)
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 
 contains
    function area(s) result(ar)

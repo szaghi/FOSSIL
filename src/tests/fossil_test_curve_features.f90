@@ -88,6 +88,7 @@ print '(A,3ES12.4,A,L1)', '5. corner distances ', fd, ', device equal: ', ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    logical function holds(k, m)

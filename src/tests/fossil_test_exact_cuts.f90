@@ -156,6 +156,7 @@ endblock
 
 ok = ok1 .and. ok2 .and. ok3 .and. ok4
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    pure function v(x, y, z) result(r)

@@ -100,6 +100,7 @@ call check(ok, '2-D ring: the 45-degree vertices on the corners bit for bit, the
            real(count(k1 == PROJ_CORNER), R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

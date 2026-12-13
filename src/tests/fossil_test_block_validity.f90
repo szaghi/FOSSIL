@@ -136,6 +136,7 @@ ok = ok .and. q%orientation() > 0._R8P .and. count(st2 == CELL_INVALID) > 0
 call check(ok, '2-D block: valid half annulus, folded vertex caught, mirror keeps statuses', 0._R8P)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

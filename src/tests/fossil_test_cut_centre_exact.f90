@@ -17,6 +17,7 @@ use penf,                only : I4P, I8P, R8P
 use vecfor,              only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 integer,   parameter            :: QP = real128
 real(R8P), parameter            :: V(3, 4) = reshape([0._R8P, 0._R8P, 0._R8P, 1._R8P, 0.13_R8P, 0.07_R8P, &
@@ -90,7 +91,9 @@ do l = 1, 200
    deallocate(x, frac2, ins2)
 enddo
 print '(A,I0,A,I0)', '2-D points ', npts2, '  mismatches ', nbad2
-print '(A,L1)', 'Are all tests passed? ', nbad == 0 .and. npts > 1000 .and. nbad2 == 0 .and. npts2 > 1000
+verdict_ok = nbad == 0 .and. npts > 1000 .and. nbad2 == 0 .and. npts2 > 1000
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 contains
    function around(tc) result(r)
    !< tc and its neighbours up to 3 ulp on either side.

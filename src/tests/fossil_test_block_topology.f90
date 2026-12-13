@@ -161,6 +161,7 @@ call b2(1)%initialize(u, v, status=st)
 call check(st == BLOCK_STATUS_BAD_INPUT, 'bad input: infinite coordinate')
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label)

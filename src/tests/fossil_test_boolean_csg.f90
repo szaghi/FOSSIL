@@ -20,6 +20,7 @@ call summary('drilled block, 4 cylinders')
 call lattice_chain(2_I4P, 10_I4P, rep, .false.)
 call summary('sphere lattice, 4 spheres ')
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine summary(label)

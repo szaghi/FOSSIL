@@ -41,6 +41,7 @@ print '(A,I0,A,I0)', '2-D links ', nlinks, '  bad ', nbad
 print '(A,3ES10.2)', 'max link-sum / symmetry / aperture-sum errors: ', emax
 ok = nbad == 0 .and. nlinks > 0 .and. all(emax <= 1.e-14_R8P)
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check2(cv, xx, yy)

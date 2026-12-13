@@ -89,6 +89,7 @@ call check('reach 0: refused', st == STATUS_INVALID_INPUT .and. gh%n == 0_I4P)
 call ghost_points_2d(square, x, y, [1_I4P, 1_I4P, 1_I4P], gh, status=st)
 call check('three reaches: refused', st == STATUS_INVALID_INPUT .and. gh%n == 0_I4P)
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, pass)

@@ -159,6 +159,7 @@ x = [(-0.25_R8P + 0.125_R8P * i, i = 0, 12)] ; y = [(-0.3_R8P + 0.15_R8P * i, i 
 call translated('cube-01, translated planes through its faces', [0.125_R8P, 0.3_R8P, -0.25_R8P])
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine blocks(label, cc, xx, yy)

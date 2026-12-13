@@ -183,6 +183,7 @@ call fd_closure_2d_bodies(two, x, y, [2_I4P, 2_I4P], cb, status=st, device=.true
 call check('refused: device path of unmapped curves (stderr message)', st == STATUS_INVALID_INPUT .and. cb%n == 0_I4P)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

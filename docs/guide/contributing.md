@@ -56,7 +56,9 @@ fobis build --mode tests-gnu-debug --coverage && bash scripts/check_test_budgets
 An exception in `budgets.txt` needs a reason: a test that cannot get under 2 s with a smaller input belongs in
 `src/tests/validation/`.
 
-A test prints `Are all tests passed? T` and exits 0 on success; a `fossil_xfail_*` program must fail.
+A test prints `Are all tests passed? T` and exits 0 on success. A false verdict prints
+`Are all tests passed? F` and exits non-zero. For a computed verdict, use the same logical value in the output
+and the exit guard, for example `if (.not. ok) error stop 1`. A `fossil_xfail_*` program must fail.
 
 ## Fortran Coding Style
 

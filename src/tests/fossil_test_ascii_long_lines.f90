@@ -38,4 +38,5 @@ enddo
 open(newunit=u, file=FN) ; close(u, status='delete')
 print '(A,L1)', 'exact coordinates from 90-character lines: ', ok
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 endprogram fossil_test_ascii_long_lines

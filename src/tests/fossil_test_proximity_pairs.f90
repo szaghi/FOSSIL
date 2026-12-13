@@ -12,6 +12,7 @@ use fossil, only : surface_stl_object, proximity_pairs_of
 use penf,   only : I4P, R8P
 
 implicit none
+logical :: verdict_ok
 
 type(surface_stl_object)  :: cubes(9), merged
 integer(I4P), allocatable :: pairs(:, :), pairs2(:, :)
@@ -73,5 +74,7 @@ do c = 1, 3
    print '(A,F4.1,A,I0)', '   cutoff ', cut(c), ': pairs ', m
 enddo
 print '(A,L1)', '4. equal to the loop over all pairs: ', ok4
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 endprogram fossil_test_proximity_pairs

@@ -99,6 +99,7 @@ call check(abs(d(1, 2) - 0.5_R8P) <= 1e-14_R8P .and. d(1, 2) == d(2, 1), 'overla
            d(1, 2))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

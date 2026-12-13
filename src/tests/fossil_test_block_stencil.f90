@@ -145,6 +145,7 @@ ok = ok .and. ss(1) == STENCIL_REDUCED .and. abs(sum(wt(:, 1)) - 1._R8P) <= 1e-1
 call check(ok, 'outer boundary: shifted, or reduced; weights sum to 1', 0._R8P)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

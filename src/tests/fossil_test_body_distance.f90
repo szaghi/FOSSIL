@@ -13,6 +13,7 @@ use fossil_boolean_bodies, only : BODY_SPHERE, BODY_TORUS, mc_body, move_body
 use penf,                  only : I4P, I8P, R8P
 
 implicit none
+logical :: verdict_ok
 
 real(R8P), parameter            :: OFFS(3, 4) = reshape([1._R8P, 1._R8P, 1._R8P, 1._R8P, 1._R8P, 0._R8P, &
                                                          1._R8P, 0.2_R8P, 0.3_R8P, 0.5_R8P, 0.5_R8P, 0.5_R8P], [3, 4])
@@ -60,7 +61,9 @@ call a%distance_to(b, d, intersecting=hit)
 ok4 = abs(d - 1.e-12_R8P) < 1e-15_R8P .and. .not. hit
 print '(A,L1,A,ES12.4)', '4. faces 1e-12 apart: ', ok4, '  distance ', d
 
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine cube(s, o)

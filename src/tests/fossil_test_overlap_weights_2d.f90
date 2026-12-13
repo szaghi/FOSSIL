@@ -90,6 +90,7 @@ call overlap_weights_2d(blk, reshape([2_I4P, 1_I4P], [2, 1]), x, x, w, status=st
 print '(A,I0)', '  cell out of range: status ', st
 ok = ok .and. st == OVERLAP_WEIGHTS_BAD_INPUT .and. w%nr == 0
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check_case(tag, blk, cells, x, inside, ok, ndonors)

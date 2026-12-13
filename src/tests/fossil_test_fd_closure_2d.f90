@@ -189,6 +189,7 @@ call check('empty curve: no ghost', st == STATUS_OK .and. cd%n == 0_I4P)
 call circle%exit_device ; call ellipse%exit_device
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

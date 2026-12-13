@@ -64,6 +64,7 @@ enddo
 print '(A,I0,A,I0)', '2-D nodes ', nnode2, '  disagreements ', nbad2
 ok = nbad == 0 .and. nbad2 == 0 .and. nnode > 0 .and. nnode2 > 0
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 contains
    subroutine check3(sf, gg)
    !< Parities of every node of the grid gg^3 along x, y, z: count the nodes where they disagree.

@@ -111,6 +111,7 @@ print '(A,I0,A,5I6,A,L1)', '5. dragon: ', n0, ' feature edges; for 10..60 degree
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    pure function on_face(x) result(yes)

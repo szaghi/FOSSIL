@@ -184,6 +184,7 @@ print '(A,I0,A,F4.1)', 'three-plane point checks failing: ', ntpi_bad, ', roundi
 ok = ngold > 0 .and. bad_gold == 0 .and. naive_off > 0 .and. nzero_bad == 0 .and. nagree_bad == 0 .and. neei_bad == 0
 ok = ok .and. ntgold > 0 .and. bad_tgold == 0 .and. tnaive_off > 0 .and. ntpi_bad == 0 .and. ulps <= 4._R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    pure function tpi_of(w) result(x)

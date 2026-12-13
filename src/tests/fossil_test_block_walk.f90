@@ -89,6 +89,7 @@ call b(1)%initialize(x, y, z) ; call detect_topology(b) ; call b(1)%build_search
 call compare_3d(b(1), 'wavy O-grid', [2.6_R8P, 2.6_R8P, 1.2_R8P], [1.5_R8P, 0._R8P, 0.5_R8P])
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine compare_2d(blk, label, half, seam)

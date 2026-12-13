@@ -221,6 +221,7 @@ call check('empty surface: no ghost, both paths', st == STATUS_OK .and. cd%n == 
 call sphere%exit_device
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

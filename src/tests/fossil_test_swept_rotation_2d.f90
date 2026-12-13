@@ -42,6 +42,7 @@ call c%adopt_loops(u=u, v=v, loop_sizes=[200_I4P])
 p1 = about(0.15_R8P, [0.65_R8P, 0.75_R8P], [0._R8P, 0._R8P])
 ok(3) = check('NACA 0012 pitching 0.15 rad')
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 
 contains
    function check(label) result(good)

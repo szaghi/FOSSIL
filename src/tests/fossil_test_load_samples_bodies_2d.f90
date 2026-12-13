@@ -156,6 +156,7 @@ call load_samples_2d_bodies(two, samples=sb, status=st, device=.true.)
 call check('refused: device path of unmapped curves (stderr message)', st == STATUS_INVALID_INPUT .and. sb%n == 0_I4P)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

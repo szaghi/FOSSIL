@@ -18,6 +18,7 @@ use fossil_boolean_bodies, only : BODY_SPHERE, mc_body
 use penf,                  only : I4P, R8P
 
 implicit none
+logical :: verdict_ok
 
 type(surface_stl_object) :: s, r
 real(R8P), allocatable   :: bv(:, :), be(:, :, :)
@@ -56,7 +57,9 @@ call s%alpha_wrap(alpha=0.15_R8P, wrapped=r)
 ok4 = r%get_facets_number() > 0 .and. r%get_patches_number() >= 3 .and. sides_ok(r, 0.08_R8P)
 print '(A,L1)', '4. alpha_wrap: ', ok4
 
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine split(x)

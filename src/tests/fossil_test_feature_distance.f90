@@ -92,4 +92,5 @@ print '(A,L1)', '5. device path equals the CPU: ', ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 endprogram fossil_test_feature_distance

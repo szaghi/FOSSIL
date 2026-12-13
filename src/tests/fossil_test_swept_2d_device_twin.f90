@@ -96,6 +96,7 @@ print '(A,I0)', 'negative control (one ulp): mismatches ', m
 ok = ok .and. m > 0_I4P
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, n)

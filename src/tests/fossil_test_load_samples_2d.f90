@@ -155,6 +155,7 @@ call check('empty curve: no sample, both paths', st == STATUS_OK .and. sd%n == 0
 call disc%exit_device
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

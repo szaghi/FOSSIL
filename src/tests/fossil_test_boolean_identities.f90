@@ -77,6 +77,7 @@ print '(A,L1)', '3. a union with a facet dropped fails the harness: ', ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine pair(label, tt, ss, rot, touch, copl, ax, an)

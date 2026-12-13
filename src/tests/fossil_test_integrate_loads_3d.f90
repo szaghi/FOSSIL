@@ -130,6 +130,7 @@ call check('empty surface: zero loads', st == STATUS_OK .and. all(f == 0._R8P) .
            .and. size(pbf, 2) == 0)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine buoyancy(surf, name, order, posed)

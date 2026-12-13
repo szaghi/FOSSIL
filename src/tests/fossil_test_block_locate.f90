@@ -183,6 +183,7 @@ call check(count(st == LOC_INSIDE) == 0 .and. count(st == LOC_WARPED) > 150, '3-
            real(count(st == LOC_WARPED), R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

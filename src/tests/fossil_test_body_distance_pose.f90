@@ -10,6 +10,7 @@ use fossil_boolean_bodies, only : BODY_SPHERE, BODY_TORUS, mc_body
 use penf,                  only : I4P, I8P, R8P
 
 implicit none
+logical :: verdict_ok
 
 type(surface_stl_object) :: a, b, am, bm
 type(rigid_pose_t)       :: pa_, pb_
@@ -34,7 +35,9 @@ do k = 1, 8
    if (h1) nhit = nhit + 1
 enddo
 print '(A,I0,A,I0)', 'pose vs move mismatches: ', nbad, ', intersecting cases ', nhit
-print '(A,L1)', 'Are all tests passed? ', nbad == 0 .and. nhit > 0 .and. nhit < 8
+verdict_ok = nbad == 0 .and. nhit > 0 .and. nhit < 8
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    function rnd() result(r)

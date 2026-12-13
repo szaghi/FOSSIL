@@ -83,6 +83,7 @@ call check(nbad == 0, '3-D X-rays: differences only within half the raster diago
            real(count(hr(2)%v .neqv. hx(2)%v), R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

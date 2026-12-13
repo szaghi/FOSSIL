@@ -17,6 +17,7 @@ use fossil_body_distance, only : closest_segment_segment, closest_on_triangle
 use penf,                 only : I4P, I8P, R8P
 
 implicit none
+logical :: verdict_ok
 
 integer,   parameter :: QP = real128
 real(R8P), parameter :: BOUND_SEG = 16._R8P, BOUND_TRI = 64._R8P
@@ -58,7 +59,9 @@ do k = 1, 4000
    if (abs(d - dref) > BOUND_TRI * epsilon(1._R8P) * l) nbad2 = nbad2 + 1
 enddo
 print '(A,I0,A,F10.2)', '2. point-triangle: over the bound ', nbad2, '  max |d - ref| / (eps L) ', min(ratio2, 99999._R8P)
-print '(A,L1)', 'Are all tests passed? ', nbad1 == 0 .and. nbad2 == 0
+verdict_ok = nbad1 == 0 .and. nbad2 == 0
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 contains
    function segseg_ref(a1, b1, a2, b2) result(dd)
    !< Distance between segments a1-b1 and a2-b2 in quadruple precision.

@@ -125,6 +125,7 @@ call cut_loads_2d(walls, f, m, status=st, pressure=pw, about=[0._R8P, 0._R8P, 0.
 call check('refused: about of size 3', st == STATUS_INVALID_INPUT)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(cur, name, n)

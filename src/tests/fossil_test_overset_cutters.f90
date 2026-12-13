@@ -107,6 +107,7 @@ call ray_cover(s, own, b(2), 10_I4P, unc, dbl)
 call check(unc > 0._R8P, 'Yin-Yang, centroid rule: gaps over the Yang wall (uncovered area)', unc)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

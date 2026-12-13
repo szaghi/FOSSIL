@@ -70,6 +70,7 @@ print '(A,I0,A,I0,A,I0,A,I0)', '3-D links ', nlinks, '  multi-piece cells ', nmu
 print '(A,2ES10.2)', 'max link-sum / symmetry errors: ', emax
 ok = nbad == 0 .and. nunm == 0 .and. nlinks > 0 .and. nmulti > 20 .and. all(emax <= 1.e-13_R8P)
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check3(sf, xx, yy, zz)

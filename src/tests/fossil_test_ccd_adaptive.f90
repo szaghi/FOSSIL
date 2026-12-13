@@ -107,6 +107,7 @@ call check(st == CCD_NOT_CONVERGED .and. s2 == CCD_SEPARATE .and. t2 == 1._R8P, 
            'first_impact_2d, sliding pair: plain caps, default separates (plain toi)', toi)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

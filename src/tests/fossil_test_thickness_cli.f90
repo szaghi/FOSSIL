@@ -84,4 +84,5 @@ open(newunit=u, file=VTK, status='old') ; close(u, status='delete')
 ok = ok .and. under == 0 .and. minval(th) > 0.2_R8P
 print '(A,I0,A,L1)', '3. --h 0.2: facets under ', under, '  ok ', ok
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 endprogram fossil_test_thickness_cli

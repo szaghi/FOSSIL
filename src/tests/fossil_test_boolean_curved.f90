@@ -14,6 +14,7 @@ use penf,                   only : I4P, I8P, R8P
 use vecfor,                 only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 integer(I4P), parameter  :: N = 10
 integer(I4P), parameter  :: KA(2) = [BODY_SPHERE, BODY_CYLINDER]
@@ -38,7 +39,9 @@ do c = 1, size(KA)
    nall = nall + 1 ; if (boolean_pass(rep)) npass = npass + 1
 enddo
 print '(A,I0,A,I0)', 'pairs passing: ', npass, ' of ', nall
-print '(A,L1)', 'Are all tests passed? ', npass == nall
+verdict_ok = npass == nall
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine body(kind, s)

@@ -56,4 +56,5 @@ ok(2) = st == STATUS_OK .and. s3%exact .and. r <= 1e-14_R8P .and. all(abs(w) <= 
 print '(A,L1,A,ES9.2,A,3ES9.1,A,I0,A,L1)', '3-D cube on grid planes, tilted axis: exact ', s3%exact, ', residual ', r, &
       ', walls ', w, ', evaluations/plane ', s3%evaluations, ', ok ', ok(2)
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 endprogram fossil_test_swept_rotation_onplane

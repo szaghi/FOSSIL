@@ -100,6 +100,7 @@ print '(A,L1)', '6. device path bit for bit: ', ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine make_prism(surf, u, v)

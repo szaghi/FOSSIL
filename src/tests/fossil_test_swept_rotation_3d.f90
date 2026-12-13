@@ -44,6 +44,7 @@ p1%t = c - matmul(p1%r, c) + [0.05_R8P, 0.1_R8P, -0.08_R8P]
 ok(2) = check('L-prism 0.5 rad, tilted axis + shift')
 ok(3) = .true. ! the cone runs in validation (fossil_val_swept_rotation_3d): debug budget
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 
 contains
    function check(label) result(good)

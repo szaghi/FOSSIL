@@ -113,6 +113,7 @@ print '(A,3ES10.2,A,L1)', '2. annulus: thickness, hole gap, ray errors ', maxval
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    pure subroutine half_thickness(xx, yy, dy)

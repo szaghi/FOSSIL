@@ -14,6 +14,7 @@ use fossil, only : surface_stl_object, curve_object, facet_object, slice_surface
 use penf,   only : I4P, I8P, R8P
 
 implicit none
+logical :: verdict_ok
 
 character(*), parameter     :: FN = 'fossil_test_patches_curve'
 type(curve_object)          :: c, r
@@ -133,5 +134,7 @@ print '(A,L1)', '4. slice_surface: ', ok4
 
 open(newunit=u, file=FN//'.dat') ; close(u, status='delete')
 open(newunit=u, file=FN//'-rt.dat') ; close(u, status='delete')
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 endprogram fossil_test_patches_curve

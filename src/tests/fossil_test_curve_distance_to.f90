@@ -10,6 +10,7 @@ use fossil, only : curve_object, rigid_pose_2d_t, pose_2d
 use penf,   only : I4P, I8P, R8P
 
 implicit none
+logical :: verdict_ok
 
 type(curve_object)    :: a, b, am, bm
 type(rigid_pose_2d_t) :: p1, p2
@@ -50,7 +51,9 @@ do k = 1, 6
 enddo
 ok3 = nbad == 0
 print '(A,L1,A,I0)', '3. poses: ', ok3, '  mismatches ', nbad
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3
+verdict_ok = ok1 .and. ok2 .and. ok3
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine square(c, u0, v0)

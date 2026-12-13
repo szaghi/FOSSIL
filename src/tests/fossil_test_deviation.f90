@@ -180,6 +180,7 @@ print '(A,2ES23.15,A,L1)', '12. device path: lower, upper ', lower2, e(1), '  ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine make_acute(surf)

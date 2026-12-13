@@ -138,6 +138,7 @@ print '(A,I0,A,I0,A,L1)', '4. resolve, crossing sliver: status ', st, ', control
 ok(4) = ok(4) .and. good
 print '(A,L1)', '4. resolve_self_intersections: ', ok(4)
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 
 contains
    subroutine tetra(s, a, b, c, d, w, mode)

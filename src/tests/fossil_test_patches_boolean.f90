@@ -46,6 +46,7 @@ ok = st == BOOL_STATUS_OK .and. r%get_patches_number() == 3 .and. abs(ar(1) - 3.
 print '(A,L1)', 'resolve_self_intersections keeps the patches: ', ok
 ok_all = ok_all .and. ok
 print '(A,L1)', 'Are all tests passed? ', ok_all
+if (.not. ok_all) error stop 1
 
 contains
    subroutine make(s, shift, nlow, nhigh)

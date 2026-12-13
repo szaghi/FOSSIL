@@ -16,6 +16,7 @@ use fossil, only : surface_stl_object, facet_object
 use penf,   only : I4P, R8P
 
 implicit none
+logical :: verdict_ok
 
 character(*), parameter  :: D = 'fossil_test_patches_io'
 character(3), parameter  :: SUFFIX(7) = ['-3 ', '-rt', '-a ', '-b ', '-c ', '-1 ', '-6 ']
@@ -84,7 +85,9 @@ do k = 1, 7
    open(newunit=u, file=D//trim(SUFFIX(k))//'.stl')
    close(u, status='delete')
 enddo
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4 .and. ok5 .and. ok6
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4 .and. ok5 .and. ok6
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine write_cube_blocks(name, only)

@@ -133,5 +133,6 @@ print '(A,L1)', '5. exclude equals the first other hit of intersect_ray_all: ', 
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 endprogram fossil_test_thickness_ray

@@ -139,6 +139,7 @@ call cut_walls_gyration(walls, plate, x(1:10), y, z, gy, status=st)
 call check('refused: gyration on other cell edges', st == STATUS_INVALID_INPUT .and. size(gy, 2) == 0)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(surf, name)

@@ -68,6 +68,7 @@ call body('cube-01 without one facet (open)')
 if (nivs == 0_I4P) ok = .false. ! the cases must exercise the intervals
 print '(A,I0,A,I0)', 'total mismatches: ', total, ', link intervals: ', nivs
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(label)

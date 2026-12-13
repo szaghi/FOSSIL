@@ -55,6 +55,7 @@ print '(A,I0,A,I0,A,I0)', 'cut pieces ', ncut, '  sets with 2+ members ', nmulti
 print '(A,ES10.2)', 'max |sum of weights - 1|: ', emax
 ok = nbad == 0 .and. ncut > 100 .and. nmulti > 100 .and. emax <= 1.e-14_R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine run2(xx, yy, plate)

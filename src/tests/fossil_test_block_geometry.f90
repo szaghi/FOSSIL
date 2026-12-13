@@ -170,6 +170,7 @@ err = abs(sum(ar) - flux) / flux
 call check(err <= 1e-14_R8P, '2-D block area = shoelace of the boundary', err)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

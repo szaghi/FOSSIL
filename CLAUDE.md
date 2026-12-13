@@ -130,7 +130,8 @@ fobis build --mode tests-gnu
 fobis rule --ex makecoverage
 ```
 
-Test programs output `Are all tests passed? T` on success or `Are all tests passed? F` on failure.
+Test programs print `Are all tests passed? T` and exit 0 on success. A false verdict prints
+`Are all tests passed? F` and exits non-zero. Test the same logical value in the verdict and the failure guard.
 
 Two tiers (issue #45). **Regression** (`src/tests/*.f90`, every push, CI builds `tests-gnu-debug --coverage`): each
 test <= 2 s in that debug coverage build (`boolean_coplanar` 3 s is the one exception), enforced by

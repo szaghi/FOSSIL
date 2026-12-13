@@ -66,6 +66,7 @@ call exposed_points(m0, m2, ex, nviol)
 call check(nviol > 0, 'step of 3 h: holes become field points, flagged', real(nviol, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

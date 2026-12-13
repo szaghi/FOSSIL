@@ -67,6 +67,7 @@ print '(A,I0,A,I0)', 'small pieces ', nsmall, '  bad ', nbad
 print '(A,3ES10.2)', 'max conservation / total volume / centroid errors: ', emax
 ok = nbad == 0 .and. nsmall > 50 .and. emax(1) <= 1.e-14_R8P .and. emax(2) <= 1.e-13_R8P .and. emax(3) <= 1.e-14_R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine run2(xx, yy, plate)

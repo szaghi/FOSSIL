@@ -53,6 +53,7 @@ ok = nbad == 0 .and. ncase == 42 .and. nties == 4
 print '(A,L1,A,I0,A,I0,A,I0)', 'skip edges vs brute force: ', ok, '  cases ', ncase, '  mismatches ', nbad, &
                                 '  tied geometries ', nties
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine compare(s, t, dexp, hexp, pose_s, pose_t)

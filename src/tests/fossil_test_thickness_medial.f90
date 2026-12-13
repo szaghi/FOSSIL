@@ -105,4 +105,5 @@ print '(A,ES10.2,A,L1)', '4. two boxes: facing medial gap rel err ', err, ', oth
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 endprogram fossil_test_thickness_medial

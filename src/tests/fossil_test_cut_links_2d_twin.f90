@@ -68,6 +68,7 @@ if (nlinks == 0_I4P) ok = .false.
 ok = ok .and. total == 0_I4P
 print '(A,I0,A,I0)', 'total mismatches: ', total, ', links: ', nlinks
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine grid(n)

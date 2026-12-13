@@ -55,6 +55,7 @@ ok(3) = n1 > 0 .and. n2 == 0
 print '(A,L1,A,I0,A,I0)', '3. cubes on an edge: ', ok(3), '  overlapping ', n1, '  touching ', n2
 
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 contains
    subroutine set(t, v)
    !< Facet from 9 coordinates.

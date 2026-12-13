@@ -59,6 +59,7 @@ print '(A,L1,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)', 'ip_compare vs integer oracle
    '  lex mismatches ', nlex, '  oracle failures ', noracle, '  compares fixed on both ', nboth, '  on one ', none_, &
    '  on none ', nnone, '  ties ', nties
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine make_point(i)

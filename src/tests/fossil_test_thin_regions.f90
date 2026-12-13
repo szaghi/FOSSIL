@@ -110,6 +110,7 @@ print '(A,L1)', '5. kept by move (equal to brute force), dropped by analyze: ', 
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine box(b, blo, bhi)

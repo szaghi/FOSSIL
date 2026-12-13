@@ -239,4 +239,5 @@ do k = 1, 12
    if (.not. ok(k)) print '(A,I0,A)', 'case ', k, ' FAILED'
 enddo
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 endprogram fossil_test_selfint_degenerate

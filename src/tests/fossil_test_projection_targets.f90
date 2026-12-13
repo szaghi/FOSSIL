@@ -66,6 +66,7 @@ call c%adopt_loops(u=cu(1:10), v=cv(1:10), loop_sizes=[10_I4P], closed=[.false.]
 call check(t%nk == 2 .and. t%ne == 9, '2-D open polyline: its 2 ends', real(t%nk, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

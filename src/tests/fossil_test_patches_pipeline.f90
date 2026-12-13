@@ -17,6 +17,7 @@ use penf,   only : I4P, R8P
 use vecfor, only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 character(*), parameter  :: D = 'fossil_test_patches_pipeline'
 type(surface_stl_object) :: s, r, t, c
@@ -81,7 +82,9 @@ do i = 1, 2
    open(newunit=u, file=D//trim(merge('-dirty', '-holes', i == 1))//'.stl')
    close(u, status="delete")
 enddo
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4 .and. ok5
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4 .and. ok5
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine blocks_of_cube(b, fin, fedge)

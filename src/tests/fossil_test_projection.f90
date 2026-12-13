@@ -114,6 +114,7 @@ call project_points(t, [0.3_R8P], [0.2_R8P], [0.1_R8P], [PROJ_FREE], [0_I4P], fx
 call check(st == PROJ_STATUS_OK, 'a good point: status ok', real(st, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

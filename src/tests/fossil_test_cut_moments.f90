@@ -55,6 +55,7 @@ print '(A,5ES10.2)', 'max errors (sums 3-D, piece measures, faces, 2-D sums and 
 ok = err(1) <= 1.e-12_R8P .and. err(2) <= 1.e-13_R8P .and. err(3) <= 1.e-13_R8P .and. err(4) <= 1.e-13_R8P .and. &
      err(5) <= 1.e-12_R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check3(xx, yy, zz)

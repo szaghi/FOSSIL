@@ -71,6 +71,7 @@ call check(st == CCD_CONTACT .and. toi <= 0.35_R8P .and. toi >= 0.35_R8P - 1e-6_
            'per-pair bound: contact of the arm at 0.35 (toi)', toi)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

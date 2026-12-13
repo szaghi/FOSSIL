@@ -67,6 +67,7 @@ call body('cube-01 without one facet (open)')
 if (nlinks == 0_I4P .or. nmulti == 0_I4P) ok = .false. ! the cases must exercise the links and multi-piece faces
 print '(A,I0,A,I0,A,I0)', 'total mismatches: ', total, ', links: ', nlinks, ', multi-piece cells: ', nmulti
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(label)

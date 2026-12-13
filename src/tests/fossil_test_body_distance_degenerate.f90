@@ -24,6 +24,7 @@ use penf,                 only : I4P, R8P
 use vecfor,               only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 real(R8P)                :: face(3, 3), far_a(3, 3), far_b(3, 3)
 type(surface_stl_object) :: cube, a, b
@@ -107,7 +108,9 @@ call compare_2d(ca, cb, .false., 1._R8P)                                        
 call point_curve(cb, 1._R8P, 1._R8P) ; call compare_2d(ca, cb, .true., 0._R8P)                ! on the repeated vertex
 ok3 = nbad == 0 .and. ncase == 18
 print '(A,L1,A,I0,A,I0)', '3. curve distance_to with zero-length segments: ', ok3, '  cases ', ncase, '  failures ', nbad
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3
+verdict_ok = ok1 .and. ok2 .and. ok3
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine pair(s, t, mexp, dexp)

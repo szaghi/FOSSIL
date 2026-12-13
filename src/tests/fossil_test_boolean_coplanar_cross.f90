@@ -44,6 +44,7 @@ ok(2) = check('2. edges of two partners cross     ', reshape([BOX_A, BOX_B, BOX_
 ok(3) = check('3. both                            ', reshape([BOX_A, BOX_B, BOX_C, BOX_D], [6, 4]))
 ok(4) = check('4. crossing diagonals of partners ', reshape([BOX_A, BOX_B, BOX_E], [6, 3]), anti=3)
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 
 contains
    function check(label, boxes, anti) result(pass)

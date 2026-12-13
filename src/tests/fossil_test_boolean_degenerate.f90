@@ -17,6 +17,7 @@ use penf,                   only : I4P, I8P, R8P
 use vecfor,                 only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 type(surface_stl_object) :: a, b
 type(vector_R8P)         :: axis
@@ -30,7 +31,9 @@ call run('cube rotated 1e-4', a, b, .true., .false.)
 call cube(b) ; call b%rotate(axis=axis, angle=1e-8_R8P) ; call b%analyze
 call run('cube rotated 1e-8', a, b, .true., .false.)
 print '(A,I0,A,I0)', 'cases passing: ', npass, ' of ', nall
-print '(A,L1)', 'Are all tests passed? ', npass == nall
+verdict_ok = npass == nall
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine cube(s)

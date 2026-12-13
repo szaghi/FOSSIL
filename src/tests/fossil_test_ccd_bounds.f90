@@ -82,6 +82,7 @@ worst = sampled_2d(q0, q1, mu - norm2(q1%t - q0%t))
 call check(worst > 1._R8P + 1e-3_R8P, '2-D negative control: without the translation term the check fails', worst)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

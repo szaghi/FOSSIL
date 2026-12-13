@@ -70,6 +70,7 @@ print '(A,ES10.2,A,L1)', '2. cube x torus: union and intersection OK, volume ide
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    function p(idx) result(v)

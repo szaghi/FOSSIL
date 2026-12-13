@@ -79,6 +79,7 @@ call swept_cells_3d_device(s, p0, p1, e, e, e, sd, status=st2)
 call report('octree surface refused by the device path', merge(0_I4P, 1_I4P, st2 == STATUS_INVALID_INPUT))
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine compare(label, chunked)

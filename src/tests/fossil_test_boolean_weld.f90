@@ -15,6 +15,7 @@ use fossil_boolean_bodies, only : BODY_SPHERE, mc_body, move_body
 use penf,                  only : I4P, R8P
 
 implicit none
+logical :: verdict_ok
 
 integer(I4P), parameter :: OPS3(3) = [BOOL_UNION, BOOL_INTERSECT, BOOL_DIFFERENCE]
 
@@ -62,5 +63,7 @@ ok3 = st == BOOL_STATUS_OK .and. r%is_watertight() .and. r%is_manifold() .and. a
 print '(A,I0,A,I0,A,ES10.2,A,L1)', '3. without the weld: status ', st, ', facets ', r%get_facets_number(), &
       ', dV/V ', (r%get_volume() - va) / va, '  ok ', ok3
 
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3
+verdict_ok = ok1 .and. ok2 .and. ok3
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 endprogram fossil_test_boolean_weld

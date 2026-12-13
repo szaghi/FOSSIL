@@ -103,6 +103,7 @@ print '(A,I0,A,I0,A,I0,A,I0)', 'served ', nserved, '  fresh ', nfresh, '  dead '
 print '(A,ES10.2)', 'max |sum of mixing weights - 1|: ', emax
 ok = nbad == 0 .and. nserved > 100 .and. nfresh > 0 .and. ndead > 0 .and. emax <= 1.e-15_R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine checks(pc, pv, wn, xx, yy, zz, excl)

@@ -74,6 +74,7 @@ call hole_flags(b, s, hd, device=.true.)
 call check(all(hd(2)%v .eqv. h(2)%v), '3-D device flags = CPU', 0._R8P)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

@@ -147,6 +147,7 @@ print '(A,4ES10.3,A,L1)', '8. extruded L: mass, I_zz, I_xx, I_xy errs ', e, '  o
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    pure function relerr(x, y) result(r)

@@ -99,6 +99,7 @@ call check(count(m(1)%iota == -2) == 25 * 4 .and. all(m(1)%orphan == 0), '3-D: t
            real(count(m(1)%iota == -2), R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

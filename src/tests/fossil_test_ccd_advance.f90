@@ -87,6 +87,7 @@ call check(.not. (st == CCD_CONTACT .and. toi <= 0.5_R8P), 'negative control: a 
            real(st, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

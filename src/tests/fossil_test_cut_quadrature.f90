@@ -68,6 +68,7 @@ print '(A,I0,A,I0,A,I0,A,I0)', 'pieces ', npieces, '  bad ', nbad, '  pieces wit
 print '(A,2ES10.2)', 'max errors (volume rules, wall rules): ', err
 ok = nbad == 0 .and. nstat <= NSTATUS .and. npieces > 500 .and. all(err <= 1.e-13_R8P)
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check3(xx, yy, zz)

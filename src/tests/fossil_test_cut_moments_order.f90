@@ -96,6 +96,7 @@ print '(A,6ES10.2)', 'max errors (2-D zeroth, 2-D closed form, 2-D orders, 3-D z
 call many_holes(holes_ok)
 ok = ok .and. norders == 24 .and. all(err <= TOL) .and. holes_ok
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check3(squares)

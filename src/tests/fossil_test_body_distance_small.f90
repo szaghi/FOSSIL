@@ -23,6 +23,7 @@ use penf,                 only : I4P, I8P, R8P
 use vecfor,               only : vector_R8P
 
 implicit none
+logical :: verdict_ok
 
 type(surface_stl_object) :: a, b
 type(rigid_pose_t)       :: quarter, ps
@@ -95,7 +96,9 @@ do k = 1, 200
 enddo
 ok4 = nbad == nk .and. ncont > np
 print '(A,L1,A,I0,A,I0)', 'degenerate facets vs brute force: ', ok4, '  contacts ', ncont - np, '  mismatches ', nbad - nk
-print '(A,L1)', 'Are all tests passed? ', ok1 .and. ok2 .and. ok3 .and. ok4
+verdict_ok = ok1 .and. ok2 .and. ok3 .and. ok4
+print '(A,L1)', 'Are all tests passed? ', verdict_ok
+if (.not. verdict_ok) error stop 1
 
 contains
    subroutine compare(s, t, pairs, h, pose_s, pose_t)

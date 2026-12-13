@@ -143,6 +143,7 @@ ok = ok .and. k == 0_I4P .and. st /= 0_I4P
 print '(A,L1)', 'bad edges refused by both: ', st /= 0_I4P
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label)

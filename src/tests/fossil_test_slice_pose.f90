@@ -140,4 +140,5 @@ enddo
 print '(A,L1)', 'curve placed for crossings == curve moved (box, crossings of 82 lines, 3 poses): ', ok(3)
 
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 endprogram fossil_test_slice_pose

@@ -77,6 +77,7 @@ call donor_candidates(b, dd, pair=pair, device=.true.)
 call check(same(dn, dd), '3-D: device candidates = CPU', 0._R8P)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

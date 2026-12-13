@@ -63,6 +63,7 @@ print '(A,I0,A,I0,A,I0,A,I0)', 'edges checked ', nedge, '  nodes checked ', nnod
 print '(A,ES10.2)', 'max |edge fraction - section aperture|: ', emax
 ok = nbad == 0 .and. emax <= 1.e-14_R8P .and. nedge > 0
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(sf, xx, yy, zz)

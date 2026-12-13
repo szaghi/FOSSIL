@@ -77,6 +77,7 @@ call overset_patch_3d(blocks(1:1), [1_I4P], x, x, x, patch, status=st)
 print '(A,I0)', '  an open boundary: status ', st
 ok = ok .and. st == OVERSET_PATCH_OPEN
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check_case(tag, blk, minor, x, expected, inside, ok, degenerate)

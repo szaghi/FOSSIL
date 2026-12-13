@@ -73,6 +73,7 @@ a0 = pose_2d(0._R8P, [-2._R8P, 2._R8P]) ; a1 = pose_2d(2._R8P, [1.5_R8P, 2._R8P]
 call brute(3)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

@@ -102,6 +102,7 @@ call check(st == 0 .and. rep%nw == 195 .and. maxval(abs(rep%y1_line - H1)) <= 1e
 print '(A,ES12.4,A,I0)', '     3-D skewness max ', rep%skew_max, ', cells not certified valid ', rep%not_valid
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

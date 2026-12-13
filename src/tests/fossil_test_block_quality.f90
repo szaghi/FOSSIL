@@ -79,6 +79,7 @@ err = abs(wp(1, 1, 1) - acos(1 / (1 + d * d)) * RAD2DEG)
 call check(err <= 1e-12_R8P .and. jm(1, 1, 1) < 1 .and. jm(1, 1, 1) > 0, 'lifted vertex: warp angle, 0 < min J < 1', err)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

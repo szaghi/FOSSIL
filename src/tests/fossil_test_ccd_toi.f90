@@ -77,6 +77,7 @@ a0 = pose_identity() ; a0%t = [-1.5_R8P, 2._R8P, 0._R8P] ; a1 = pose_from_axis_a
 call brute(4)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

@@ -166,6 +166,7 @@ print '(A,3ES10.3,A,L1)', '11. principal frame: off-diagonal, moments, origin er
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    pure function rect(x0, y0, dx, dy) result(p)

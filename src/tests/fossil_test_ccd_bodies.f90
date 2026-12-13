@@ -73,6 +73,7 @@ call check(st == CCD_CONTACT .and. all(pair == [1, 2]) .and. toi <= 1._R8P / 3 .
            real(nt, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

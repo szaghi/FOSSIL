@@ -98,6 +98,7 @@ call hyperbolic_grid_2d(cu, cv, [0.1_R8P, 0._R8P], b, status=st)
 call check(st == 1, 'a zero height: bad input', real(st, R8P))
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

@@ -76,6 +76,7 @@ x = [(-11.3_R8P + 1.7_R8P * i, i = 0, 12)] ; y = [(-4.6_R8P + 1.0_R8P * i, i = 0
 call body('dragon (open)')
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(label)

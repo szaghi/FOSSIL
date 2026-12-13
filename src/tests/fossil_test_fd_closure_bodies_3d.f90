@@ -207,6 +207,7 @@ call fd_closure_3d_bodies(two, x, x, x, [2_I4P, 2_I4P, 2_I4P], cb, status=st, de
 call check('refused: device path of unmapped surfaces (stderr message)', st == STATUS_INVALID_INPUT .and. cb%n == 0_I4P)
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

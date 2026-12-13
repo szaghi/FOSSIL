@@ -55,6 +55,7 @@ print '(A,I0,A,I0,A,I0,A,I0)', 'cells ', ncells, '  alpha outside [0, 1]: ', nba
 print '(A,4ES10.2)', 'max closure / cell-sum / block-volume errors (relative): ', emax(1:3)
 ok = nbad == 0 .and. nflag <= NFLAG_MAX .and. emax(1) <= 1.e-13_R8P .and. emax(2) <= 1.e-13_R8P .and. emax(3) <= 1.e-14_R8P
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check_grids(sf)

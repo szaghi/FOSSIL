@@ -58,6 +58,7 @@ ok(5) = size(found) == 0
 print '(A,L1,A,I0)', '5. parallel 1e-13 above: ', ok(5), '  pairs ', size(found)
 
 print '(A,L1)', 'Are all tests passed? ', all(ok)
+if (.not. all(ok)) error stop 1
 contains
    subroutine pairs(va, vb, touching, found)
    !< Self-intersections of the two-facet surface (va, vb): 9 coordinates each.

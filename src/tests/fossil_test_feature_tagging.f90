@@ -98,6 +98,7 @@ print '(A,L1)', '5. dropped by analyze: ', ok
 all_ok = all_ok .and. ok
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    pure function cell_of(p) result(cc)

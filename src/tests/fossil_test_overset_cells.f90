@@ -45,6 +45,7 @@ err = abs(d3%x(2, 2, 2) - sum(x(1:2, 1:2, 1:2)) / 8)
 call check(d3%ni == 5 .and. err <= 1e-15_R8P .and. all(st == LOC_INSIDE), '3-D cell-centre block covers the block', err)
 
 print '(A,L1)', 'Are all tests passed? ', all_ok
+if (.not. all_ok) error stop 1
 
 contains
    subroutine check(cond, label, val)

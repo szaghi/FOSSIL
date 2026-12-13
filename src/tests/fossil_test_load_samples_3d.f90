@@ -202,6 +202,7 @@ call check('degenerate facet: zero weights and normals, probes at the points, no
 call sphere%exit_device
 
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine check(label, cond)

@@ -50,6 +50,7 @@ call body('dragon (open)')
 ok = ok .and. nmulti > 0_I4P
 print '(A,I0)', 'total mismatches: ', total
 print '(A,L1)', 'Are all tests passed? ', ok
+if (.not. ok) error stop 1
 
 contains
    subroutine body(label, multi)
