@@ -47,7 +47,7 @@ use fossil_thickness,          only : THICKNESS_RAY, THICKNESS_MEDIAL, THICKNESS
 use fossil_deviation,          only : deviation_evaluator_2d_t, deviation_sampled_2d, deviation_certified_2d, &
                                      DEV_STATUS_OK, DEV_STATUS_BAD_INPUT
 use fossil_segment_bvh,        only : segment_bvh, FEATURE_VERTEX_START, FEATURE_VERTEX_END, segment_point_distance2, &
-                                     segment_closest_oac, segment_winding_number_oac, box_d2_oac
+                                     segment_closest_oac, segment_winding_number_oac, box_d2_oac, STACK_SIZE
 use fossil_surface_stl_object, only : STATUS_OK, STATUS_INVALID_INPUT, STATUS_FILE_NOT_FOUND, STATUS_FILE_OPEN_FAIL, &
                                      SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 use penf,                      only : I4P, R8P
@@ -191,6 +191,7 @@ type :: curve_object
       procedure, pass(self) :: is_curvature_built   !< build_curvature ran on the current curve (#109).
       procedure, pass(self) :: is_curvature_on_device !< The vertex curvatures are mapped on the device (#109).
       procedure, pass(self) :: query_present        !< The query_many_device kernel on present arrays (#109).
+      procedure, pass(self) :: second_feet_present !< Secondary feet on present arrays (issue #119).
       procedure, pass(self) :: probes_present       !< The probe_many_device kernel on present arrays (#109).
       procedure, pass(self) :: path_visible         !< The visibility kernel of the probes on the host (#109 WP2).
       procedure, pass(self) :: curvature_present    !< The foot curvature kernel on present arrays (#109).
@@ -1935,7 +1936,7 @@ contains
    !< optional; `closest_points(2, n)`, `normals(2, n)`. Each point runs `curve_query_oac`, the kernel
    !< of `query_many_device`, and matches `compute_distance` bit for bit. Refusals as in
    !< `distance_many`.
-   !< Multiple foot points (issue #37 step 7, CPU only): `ambiguous(i)` when another segment has its
+   !< Multiple foot points (issue #37 step 7): `ambiguous(i)` when another segment has its
    !< closest point farther than `foot_tolerance` (default 1e-9 of the box diagonal) from the foot
    !< point within (1 + `rel_tolerance`) (default 1e-6) of the distance; `second_foot_points(:, i)` is
    !< the nearest such point (the foot point itself otherwise).
@@ -2246,12 +2247,13 @@ contains
 
    recursive subroutine query_many_device(self, points, distances, closest_points, segments, vertices, normals, bodies, &
                                           is_signed, sign_algorithm, status, pose, feature_distances, feature_angle, patches, &
-                                          principal_curvatures, principal_directions, max_distance, beyond)
-   !< `query_many` on the device (issue #37): same contract and kernel. Requires `enter_device`.
-   !< Every output is computed into local arrays (no absent optional in device code), the
-   !< requested ones copied out on the host; #20 pointer aliases. GPU validation pending.
+                                          principal_curvatures, principal_directions, max_distance, beyond, &
+                                            ambiguous, second_foot_points, rel_tolerance, foot_tolerance)
+   !< Rich batch queries on the device (issues #37 and #119). Requires enter_device.
+   !< Both tie outputs and tolerances match query_many. Request either output to run the secondary
+   !< search after the primary launch. The output arrays are copied back to the caller.
    class(curve_object), intent(inout), target :: self               !< Curve.
-   real(R8P),           intent(in)            :: points(:,:)        !< Points [2, n].
+   real(R8P),           intent(in)            :: points(:,:)       !< Points [2, n].
    real(R8P),           intent(out)           :: distances(:)       !< Distances [n].
    real(R8P),           intent(out), optional :: closest_points(:,:) !< Closest points [2, n].
    integer(I4P),        intent(out), optional :: segments(:)        !< Closest segments [n].
@@ -2280,6 +2282,12 @@ contains
 
    real(R8P), optional, intent(in) :: max_distance !< Positive closed-band radius.
    logical, optional, intent(out) :: beyond(:) !< Unrestricted magnitude exceeds the radius.
+   logical, optional, intent(out) :: ambiguous(:) !< A distinct second foot within tolerance [n].
+   real(R8P), optional, intent(out) :: second_foot_points(:,:) !< Second foot, or the primary foot [2, n].
+   real(R8P), optional, intent(in) :: rel_tolerance, foot_tolerance !< Same defaults as query_many.
+   logical, allocatable :: tie(:)
+   real(R8P), allocatable :: second(:,:), packed(:,:)
+   logical :: want_ties
    real(R8P) :: radius
    logical, allocatable :: far(:)
 
@@ -2295,7 +2303,9 @@ contains
                                   sign_algorithm=sign_algorithm, status=status, feature_distances=feature_distances, &
                                   feature_angle=feature_angle, patches=patches, principal_curvatures=principal_curvatures, &
                                   principal_directions=principal_directions, &
-                           max_distance=max_distance, beyond=far)
+                           max_distance=max_distance, beyond=far, ambiguous=ambiguous, &
+                                  second_foot_points=second_foot_points, rel_tolerance=rel_tolerance, &
+                                  foot_tolerance=foot_tolerance)
       if (present(status)) then
          if (status /= STATUS_OK) return
       endif
@@ -2303,9 +2313,11 @@ contains
       do i = 1_I4P, n
          if (far(i)) then
             if (present(closest_points)) closest_points(:, i) = points(:, i)
+            if (present(second_foot_points)) second_foot_points(:, i) = points(:, i)
             cycle
          endif
          if (present(closest_points)) closest_points(:, i) = to_world(pose, closest_points(:, i))
+         if (present(second_foot_points)) second_foot_points(:, i) = to_world(pose, second_foot_points(:, i))
          if (present(normals)) normals(:, i) = rotate(pose, normals(:, i))
          if (present(principal_directions)) principal_directions(:, 1, i) = rotate(pose, principal_directions(:, 1, i))
       enddo
@@ -2322,11 +2334,18 @@ contains
       endif
    endif
    if (.not. resolve_batch_options(self, points, distances, is_signed, sign_algorithm, status, signed_, fwn)) return
-   if (.not. rich_sizes_ok(size(distances, kind=I4P), closest_points, segments, vertices, normals, bodies, patches)) then
+   if (.not. rich_sizes_ok(size(distances, kind=I4P), closest_points, segments, vertices, normals, bodies, patches) .or. &
+       .not. rich_sizes_ok(size(distances, kind=I4P), closest_points=second_foot_points)) then
       if (present(status)) status = STATUS_INVALID_INPUT
       return
    endif
    n = size(distances, kind=I4P)
+   if (present(ambiguous)) then
+      if (size(ambiguous) /= n) then
+         if (present(status)) status = STATUS_INVALID_INPUT
+         return
+      endif
+   endif
    if (self%bvh%nodes_number == 0_I4P) then
       distances = huge(1._R8P)
       return
@@ -2337,9 +2356,17 @@ contains
       return
    endif
    allocate(dd(n), cpl(2, n), nml(2, n), sgl(n), vxl(n), bdl(n))
-   !$acc data copyin(points) copyout(dd, cpl, nml, sgl, vxl, bdl)
-   call self%query_present(n, points, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, radius)
-   !$acc end data
+   want_ties = present(ambiguous) .or. present(second_foot_points)
+   if (want_ties) allocate(tie(n), second(2, n))
+   ! The data region and explicit-shape resident kernels must use the same buffer.
+   if (is_contiguous(points)) then
+      call launch_query(points)
+   else
+      allocate(packed, source=points)
+      call launch_query(packed)
+   endif
+   if (present(ambiguous)) ambiguous = tie
+   if (present(second_foot_points)) second_foot_points = second
    if (present(beyond)) beyond = sgl == 0
    if (present(feature_distances)) call corner_distances(self, points, feature_angle, feature_distances, sgl, .true.)
    distances = dd
@@ -2370,6 +2397,20 @@ contains
          principal_directions(:, 1, i) = [-nml(2, i), nml(1, i)]
       enddo
    endif
+   contains
+      subroutine launch_query(pts)
+      !< Launch on contiguous input kept mapped through both searches.
+      real(R8P), intent(in) :: pts(2, n) !< Packed query points.
+
+      !$acc data copyin(pts) copyout(dd, cpl, nml, sgl, vxl, bdl)
+      call self%query_present(n, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, radius)
+      if (want_ties) then
+         !$acc data copyout(tie, second)
+         call self%second_feet_present(n, pts, dd, cpl, sgl, tie, second, rel_tolerance, foot_tolerance)
+         !$acc end data
+      endif
+      !$acc end data
+      endsubroutine launch_query
    endsubroutine query_many_device
 
    subroutine query_present(self, n, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, radius)
@@ -2403,6 +2444,57 @@ contains
                            self%seg_nv, self%vertex_body, self%bvh%wn_cu, self%bvh%wn_cv, self%bvh%wn_du, self%bvh%wn_dv, &
                            self%bvh%wn_c, self%bvh%wn_diag2, pts, signed_, fwn, dd, cpl, sgl, vxl, nml, bdl, cutoff, initial)
    endsubroutine query_present
+
+   subroutine second_feet_present(self, n, pts, dd, cpl, winners, ambiguous, second, rel_tolerance, foot_tolerance)
+   !< Secondary search using the primary query's resident points, distances, feet and winning element IDs.
+   !< The geometry and all input and output arrays must be present. A zero winner returns the primary foot
+   !< and a false flag. Tolerances, distances and feet are in the body frame.
+   class(curve_object), intent(in), target :: self !< Mapped curve.
+   integer(I4P), intent(in) :: n !< Batch size.
+   real(R8P), intent(in) :: pts(2, n), dd(n), cpl(2, n) !< Primary query point, distance and foot.
+   integer(I4P), intent(in) :: winners(n) !< Primary element IDs.
+   logical, intent(inout) :: ambiguous(n) !< Tie flags (present).
+   real(R8P), intent(inout) :: second(2, n) !< Secondary feet (present).
+   real(R8P), optional, intent(in) :: rel_tolerance, foot_tolerance !< Same defaults as query_many.
+   real(R8P) :: rel, foot !< Resolved tolerances.
+
+   if (n < 1_I4P) return
+   rel = 1.e-6_R8P ; if (present(rel_tolerance)) rel = rel_tolerance
+   foot = 1.e-9_R8P * hypot(self%bmax(1) - self%bmin(1), self%bmax(2) - self%bmin(2))
+   if (present(foot_tolerance)) foot = foot_tolerance
+   call second_feet_present_core(n, self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, &
+                                 self%bvh%left, self%bvh%right, self%bvh%first, self%bvh%last, self%bvh%a_u, &
+                                 self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, self%bvh%len2, &
+                                 pts, dd, cpl, winners, ambiguous, second, rel, foot)
+   endsubroutine second_feet_present
+
+   subroutine second_feet_present_core(n, lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, &
+                                       pts, dd, cpl, winners, ambiguous, second, rel, foot)
+   !< Mapped tree dummies avoid remapping derived-type pointer descriptors.
+   integer(I4P), intent(in) :: n !< Batch size.
+   real(R8P), intent(in) :: lo_u(:), lo_v(:), hi_u(:), hi_v(:) !< Node boxes.
+   integer(I4P), intent(in) :: left(:), right(:), first(:), last(:) !< Children and payload ranges.
+   real(R8P), intent(in) :: a_u(:), a_v(:), d_u(:), d_v(:), len2(:) !< Payload geometry.
+   real(R8P), intent(in) :: pts(2, n), dd(n), cpl(2, n), rel, foot !< Primary data and resolved tolerances.
+   integer(I4P), intent(in) :: winners(n) !< Primary element IDs.
+   logical, intent(inout) :: ambiguous(n) !< Tie flags (present).
+   real(R8P), intent(inout) :: second(2, n) !< Secondary feet (present).
+   integer(I4P) :: i !< Query index.
+
+   !$acc parallel loop gang vector default(present) present(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, &
+   !$acc& d_u, d_v, len2, pts, dd, cpl, winners, ambiguous, second) firstprivate(rel, foot)
+   do i = 1_I4P, n
+      ambiguous(i) = .false.
+      if (winners(i) > 0_I4P) then
+         call second_foot_2d_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, &
+                                 pts(1, i), pts(2, i), cpl(1, i), cpl(2, i), abs(dd(i)), rel, foot, ambiguous(i), &
+                                 second(1, i), second(2, i))
+      else
+         second(1, i) = cpl(1, i) ; second(2, i) = cpl(2, i)
+      endif
+   enddo
+   endsubroutine second_feet_present_core
+
 
    subroutine query_present_core(n, lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, seg_id, &
                                  next, u, v, pn_u, pn_v, seg_nu, seg_nv, vbody, wn_cu, wn_cv, wn_du, wn_dv, wn_c, wn_diag2, &
@@ -4461,7 +4553,7 @@ contains
 
    pure subroutine second_foot_2d(self, p, cp1, d1, rel, foot_tol, found, cp2)
    !< Nearest segment whose closest point is farther than foot_tol from cp1 within (1 + rel) d1
-   !< (issue #37): candidates from a box query of half-width (1 + rel) d1 around p.
+   !< (issue #37): search the box of half-width (1 + rel) d1 around p.
    type(curve_object), intent(in)  :: self     !< Curve.
    real(R8P),          intent(in)  :: p(2)     !< Point.
    real(R8P),          intent(in)  :: cp1(2)   !< First foot point.
@@ -4470,24 +4562,68 @@ contains
    real(R8P),          intent(in)  :: foot_tol !< Foot separation.
    logical,            intent(out) :: found    !< Second foot point found.
    real(R8P),          intent(out) :: cp2(2)   !< Second foot point (cp1 if none).
-   integer(I4P), allocatable       :: ids(:)   !< Candidates.
-   real(R8P)                       :: r, bound, d2, t, c(2) !< Work.
-   integer(I4P)                    :: m, j, k, f !< Work.
 
-   found = .false. ; cp2 = cp1
+   call second_foot_2d_oac(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, &
+                           self%bvh%left, self%bvh%right, self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, &
+                           self%bvh%d_u, self%bvh%d_v, self%bvh%len2, p(1), p(2), cp1(1), cp1(2), d1, rel, foot_tol, &
+                           found, cp2(1), cp2(2))
+   endsubroutine second_foot_2d
+
+   pure subroutine second_foot_2d_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, len2, &
+                                     pu, pv, cpu, cpv, d1, rel, foot_tol, found, second_u, second_v)
+   !< Walk the same closed boxes as segments_in_box, visiting leaves and payloads in the same order.
+   !< Accept equality at the tightened distance bound to retain the CPU's last-winner convention.
+   !$acc routine seq
+   real(R8P), intent(in) :: lo_u(:), lo_v(:), hi_u(:), hi_v(:) !< Node boxes.
+   integer(I4P), intent(in) :: left(:), right(:), first(:), last(:) !< Children and payload ranges.
+   real(R8P), intent(in) :: a_u(:), a_v(:), d_u(:), d_v(:), len2(:) !< Payload geometry.
+   real(R8P), intent(in) :: pu, pv, cpu, cpv !< Query point and primary foot.
+   real(R8P), intent(in) :: d1, rel, foot_tol !< Primary distance magnitude and tolerances.
+   logical, intent(out) :: found !< A distinct second foot was found.
+   real(R8P), intent(out) :: second_u, second_v !< Second foot, or primary foot on a miss.
+   real(R8P) :: r, bound, d2, t, u, v, ulo, vlo, uhi, vhi !< Search and candidate work.
+   integer(I4P) :: stack(STACK_SIZE), top, node, k, feature !< Traversal work.
+
+   found = .false. ; second_u = cpu ; second_v = cpv
    r = (1._R8P + rel) * d1
    bound = r * r
-   call self%bvh%segments_in_box(p(1) - r, p(2) - r, p(1) + r, p(2) + r, ids, m)
-   do j = 1, m
-      k = ids(j)
-      call segment_point_distance2(self%bvh%a_u(k), self%bvh%a_v(k), self%bvh%d_u(k), self%bvh%d_v(k), self%bvh%len2(k), &
-                                   p(1), p(2), d2, t, f)
-      if (d2 > bound) cycle
-      c = [self%bvh%a_u(k) + t * self%bvh%d_u(k), self%bvh%a_v(k) + t * self%bvh%d_v(k)]
-      if (hypot(c(1) - cp1(1), c(2) - cp1(2)) <= foot_tol) cycle
-      found = .true. ; cp2 = c ; bound = d2
+   ulo = pu - r ; vlo = pv - r ; uhi = pu + r ; vhi = pv + r
+   top = 1_I4P ; stack(1) = 1_I4P
+   do while (top > 0_I4P)
+      node = stack(top) ; top = top - 1_I4P
+      if (lo_u(node) > uhi .or. hi_u(node) < ulo .or. lo_v(node) > vhi .or. hi_v(node) < vlo) cycle
+      if (left(node) == 0_I4P) then
+         do k = first(node), last(node)
+            if (min(a_u(k), a_u(k) + d_u(k)) > uhi) cycle
+            if (max(a_u(k), a_u(k) + d_u(k)) < ulo) cycle
+            if (min(a_v(k), a_v(k) + d_v(k)) > vhi) cycle
+            if (max(a_v(k), a_v(k) + d_v(k)) < vlo) cycle
+            call segment_point_distance2(a_u(k), a_v(k), d_u(k), d_v(k), len2(k), pu, pv, d2, t, feature)
+            if (d2 > bound) cycle
+            u = a_u(k) + t * d_u(k) ; v = a_v(k) + t * d_v(k)
+            if (foot_separation_2d(u - cpu, v - cpv) <= foot_tol) cycle
+            found = .true. ; second_u = u ; second_v = v ; bound = d2
+         enddo
+      else
+         top = top + 1_I4P ; stack(top) = right(node)
+         top = top + 1_I4P ; stack(top) = left(node)
+      endif
    enddo
-   endsubroutine second_foot_2d
+   endsubroutine second_foot_2d_oac
+
+   pure real(R8P) function foot_separation_2d(du, dv) result(length)
+   !< Scale by the larger component to avoid squaring extreme coordinates. Use the same
+   !< operations on both backends because host and device hypot can round differently.
+   !$acc routine seq
+   real(R8P), intent(in) :: du, dv !< Foot displacement.
+   real(R8P) :: high, ratio !< Larger magnitude and scaled smaller component.
+
+   high = max(abs(du), abs(dv))
+   length = high
+   if (high == 0._R8P) return
+   ratio = min(abs(du), abs(dv)) / high
+   length = high * sqrt(1._R8P + ratio * ratio)
+   endfunction foot_separation_2d
 
    pure function path_clear(self, a, b, sg, vx) result(clear)
    !< True if the segment a-b crosses no segment of the curve except those containing the foot point

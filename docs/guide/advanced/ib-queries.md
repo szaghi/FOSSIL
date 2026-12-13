@@ -27,7 +27,7 @@ batches, on the CPU or the device, for surfaces (3-D) and
 | One point | `query_point`, `compute_distance(..., closest_point=, normal=)` | `compute_distance(..., normal=, body=)` |
 | Probe along the normal, with visibility; m probes per point (image lines) | `probe_many`, `probe_many_device` | same |
 | Mirror through the closest point, with visibility | `image_points`, `image_points_device` | same |
-| Several foot points (medial axis, thin gaps) | `query_many(..., ambiguous=, second_foot_points=)` | same |
+| Several foot points (medial axis, thin gaps) | `query_many`, `query_many_device` | same |
 | Wall curvature at the foot: principal curvatures and directions, CPU or device (after `build_curvature`) | `query_many(_device)(..., principal_curvatures=, principal_directions=)` | same (curvature, tangent) |
 | Bodies | `get_bodies_number`, `facet_body`, `get_shells_number`, `facet_shell` | `get_bodies_number`, `loop_body` |
 | Vector level set | `distance_field_object%compute(..., store_closest=.true.)` | same, 2-D field |
@@ -64,8 +64,10 @@ bodies, a stencil that reaches through the other wall, and a point with two foot
 
 <<< @/examples/snippets/ref_ib_queries-gap.f90
 
-- `ambiguous` and `second_foot_points` are optional outputs of the same batch, CPU only. The second foot point is the
-  wall point itself where the point is not ambiguous.
+- `ambiguous` and `second_foot_points` are optional outputs of both `query_many` and `query_many_device`.
+  A unique foot is returned as both points. Requesting either output enables the second search.
+  Use `second_feet_present` when the body-frame query and its primary results are already on the device.
+  See [Medial-axis ties](/guide/advanced/device-distance#medial-axis-ties).
 
 <<< @/examples/snippets/ref_ib_queries-wall.f90
 

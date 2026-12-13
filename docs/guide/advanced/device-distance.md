@@ -156,7 +156,8 @@ figure shows the plane where they differ most.
 ```fortran
 call surface%query_many_device(points, distances, closest_points, facets, features, feature_indexes, &
                                normals, bodies, is_signed, sign_algorithm, status, pose, feature_distances, &
-                               patches, principal_curvatures, principal_directions, max_distance, beyond)
+                               patches, principal_curvatures, principal_directions, max_distance, beyond, &
+                               ambiguous, second_foot_points, rel_tolerance, foot_tolerance)
    class(surface_stl_object), intent(inout), target   :: self
    type(vector_R8P),          intent(in)              :: points(:)                     ! [n]
    real(R8P),                 intent(out)             :: distances(:)                  ! Euclidean [n], signed by default
@@ -176,13 +177,33 @@ call surface%query_many_device(points, distances, closest_points, facets, featur
    real(R8P),                 intent(out), optional   :: principal_directions(:,:,:)   ! d1, d2 [3, 2, n], build_curvature then enter_device first
    real(R8P),                 intent(in),  optional   :: max_distance                  ! positive closed-band radius
    logical,                   intent(out), optional   :: beyond(:)                     ! [n], true where |d| > max_distance
+   logical,                   intent(out), optional   :: ambiguous(:)                  ! [n]
+   real(R8P),                 intent(out), optional   :: second_foot_points(:,:)       ! [3, n]
+   real(R8P),                 intent(in),  optional   :: rel_tolerance, foot_tolerance ! tie tolerances
 ```
 
 `query_many_device` is the device twin of `query_many` (see [Immersed-boundary queries](/guide/advanced/ib-queries)):
 every output matches `query_many` bit for bit, and unlike `distance_many_device` its `distances` are always Euclidean
 and signed by default (`is_signed=.true.`). `curve_object%query_many_device` is the 2-D twin (`segments` and
-`vertices` instead of `facets`, `features` and `feature_indexes`, plus `feature_angle`). For the `query_many` outputs
-that stay on the CPU (`curvatures`, `ambiguous`, `second_foot_points`), see [Known limitations](#known-limitations).
+`vertices` instead of `facets`, `features` and `feature_indexes`, plus `feature_angle`). Mean and Gaussian
+`curvatures` remain CPU outputs. See [Known limitations](#known-limitations).
+
+### Medial-axis ties
+
+With either `ambiguous(n)` or
+`second_foot_points(3,n)` requested, `query_many_device` searches for a
+distinct second foot after fixing the primary winner. The curve API uses
+`second_foot_points(2,n)`. `rel_tolerance` defaults to `1e-6` and
+`foot_tolerance` to `1e-9` of the bounding-box diagonal. The second foot
+must be farther than `foot_tolerance` from the primary and its distance
+must be within `(1 + rel_tolerance)` times the primary distance.
+A unique winner returns that foot twice. A point outside `max_distance`
+returns the input point as the second foot and a false flag. An in-band
+winner can tie with a foot just outside the band. With `pose`, both feet
+are in the caller's frame. For already mapped body-frame query arrays,
+`second_feet_present` consumes the distances, feet and winning element IDs
+from `query_points_present` (surface) or `query_present` (curve) and writes
+both outputs on the device.
 
 ### Release
 
@@ -461,16 +482,6 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
   adjustable on the device). Its measured error at β = 2 is at most
   8.7e-3 (bunny), so it can flip a sign only where the exact winding number
   is within that margin of 0.5: on the surface itself, or across a hole.
-- **Medial-axis ties.** The surface's `query_many_device` accepts either
-  `ambiguous(n)` or `second_foot_points(3,n)` and the optional tolerances
-  `rel_tolerance` (default `1e-6`) and `foot_tolerance` (default `1e-9` of the
-  bounding-box diagonal). It searches for a distinct second foot after fixing
-  the primary winner. A unique winner returns that foot twice. A point outside
-  `max_distance` returns the input point as the second foot and a false flag.
-  An in-band winner can tie with a foot just outside the band. With `pose`,
-  both feet are in the caller's frame. For already mapped body-frame query
-  arrays, `second_feet_present` consumes the distances, feet and facet IDs
-  from `query_points_present` and writes both outputs on the device.
 - **CPU-only query outputs and operations.** Batch rich queries run on the
   device through `query_many_device`, which returns `distances` together with
   the optional outputs `closest_points`, `facets`, `features`,

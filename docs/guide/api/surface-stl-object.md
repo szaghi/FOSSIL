@@ -1079,7 +1079,7 @@ and body. OpenMP over the points; bit-exact with `compute_distance`. See
 | `bodies`             | `out`, opt. | `integer(I4P)(n)`     | Bodies (`facet_body`).                                                |
 | `is_signed`          | `in`, opt.  | `logical`             | Default `.true.`.                                                     |
 | `sign_algorithm`     | `in`, opt.  | `integer(I4P)`        | Default `SIGN_PSEUDO_NORMAL`.                                         |
-| `ambiguous`          | `out`, opt. | `logical(n)`          | Another foot point within the tolerances (CPU only).                  |
+| `ambiguous`          | `out`, opt. | `logical(n)`          | Another foot point within the tolerances (CPU and device).                  |
 | `second_foot_points` | `out`, opt. | `real(R8P)(3, n)`     | The nearest other foot point (the foot point if none).                |
 | `rel_tolerance`      | `in`, opt.  | `real(R8P)`           | Default 1e-6.                                                         |
 | `foot_tolerance`     | `in`, opt.  | `real(R8P)`           | Default 1e-9 of the box diagonal.                                     |
