@@ -1529,6 +1529,7 @@ contains
 
    ! Union step: for every nearby pair recorded in vertex_nearby, union their roots.
    do f = 1, self%facets_number
+      if (.not. allocated(self%facet(f)%vertex_nearby)) cycle
       do v = 1, 3
          if (self%facet(f)%vertex_nearby(v)%ids_number == 0) cycle
          gid = (f - 1) * 3 + v
@@ -1565,8 +1566,8 @@ contains
          gid  = (f - 1) * 3 + v
          root_a = uf_find(gid, parent)
          if (count_(root_a) > 1) self%facet(f)%vertex(v) = centroid(root_a)
-         call self%facet(f)%vertex_nearby(v)%destroy
       enddo
+      if (allocated(self%facet(f)%vertex_nearby)) deallocate(self%facet(f)%vertex_nearby)
    enddo
 
    deallocate(parent, rank_, centroid, count_)

@@ -77,7 +77,11 @@ type :: facet_object
    integer(I4P)         :: id                   !< Facet global ID.
    integer(I4P)         :: patch=1_I4P          !< Patch (named boundary) id: index into the surface's patch names (issue #66).
    integer(I4P)         :: fcon_edge(3)=0_I4P   !< Connected face ID along each edge (0 = disconnected).
-   type(list_id_object) :: vertex_nearby(3)     !< List of vertices "nearby", list of vertices global ID nearby them.
+   type(list_id_object), allocatable :: vertex_nearby(:) !< Per vertex, the global IDs of the vertices "nearby" [3];
+                                                         !< unallocated when no vertex has any. Allocatable, not a
+                                                         !< fixed (3) array: nvfortran 26.9 copied the lists of a
+                                                         !< fixed array component by address when a surface was
+                                                         !< copied, so the copy freed the original's (issue #122).
    ! pseudo normals
    type(vector_R8P) :: edge_pnormal(3)   !< Edge pseudo-normals, indexed as fcon_edge.
    type(vector_R8P) :: vertex_pnormal(3) !< Vertices pseudo-normals.
@@ -442,6 +446,8 @@ contains
    do vs=1, 3
       do vo=1, 3
          if (are_nearby(self%vertex(vs), other%vertex(vo), tolerance_to_be_nearby)) then
+            if (.not. allocated(self%vertex_nearby)) allocate(self%vertex_nearby(3))
+            if (.not. allocated(other%vertex_nearby)) allocate(other%vertex_nearby(3))
             call  self%vertex_nearby(vs)%put(id=other%vertex_global_id(vo))
             call other%vertex_nearby(vo)%put(id= self%vertex_global_id(vs))
          endif
@@ -481,7 +487,7 @@ contains
    self%edge_pnormal   = vector_R8P(0._R8P, 0._R8P, 0._R8P)
    self%vertex_pnormal = vector_R8P(0._R8P, 0._R8P, 0._R8P)
    self%vertex_id      = 0_I4P
-   call self%vertex_nearby%destroy
+   if (allocated(self%vertex_nearby)) deallocate(self%vertex_nearby)
    endsubroutine destroy
 
    elemental subroutine destroy_connectivity(self)
@@ -489,7 +495,7 @@ contains
    class(facet_object), intent(inout) :: self  !< Facet.
 
    self%fcon_edge = 0_I4P
-   call self%vertex_nearby%destroy
+   if (allocated(self%vertex_nearby)) deallocate(self%vertex_nearby)
    endsubroutine destroy_connectivity
 
    pure function do_ray_intersect(self, ray_origin, ray_direction) result(intersect)

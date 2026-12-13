@@ -76,6 +76,10 @@ Device-code rules (issue #20; see the comments in the named files):
   a shared `if(dev)` loop (partial sums: host and device differ in the last bits; `-Kieee` does not help). Put
   `!pgi$r novector` in column 1 before such a procedure (`s2v_elements`, `s2v_vertices`, `links_resolve`) and check
   with `-Minfo=vect` (no "containing reductions" left in it). Reproducer: issue #101, item 14.
+- Host code too: no fixed-size array component of a derived type with allocatable components (`type(list_id_object)
+  :: x(3)`) in a type that is copied. nvfortran 26.9 copies them by address when the outer object sits in an
+  allocatable array component (`surface%facet(:)`), so the copy frees the original's (issue #122, `free(): invalid
+  pointer` in a posed merge). Use an allocatable component (`vertex_nearby(:)`). Reproducer: issue #101, item 15.
 
 The `local_nvf` varset supplies `$NVF_CC` (GPU compute capability, default
 `cc89`); override for a different GPU (`cc80` for A100/V100). The default
