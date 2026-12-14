@@ -43,7 +43,10 @@ face. It is watertight and one shell; `find_self_intersections` reports
    not in use). Two facets sharing an **edge** meet along it, as expected;
    they are a defect only when exactly coplanar and folded over it (both
    free vertices on the same side of the edge, exact `orient2d`):
-   `SELFINT_EDGE_FOLD` (issue #69).
+   `SELFINT_EDGE_FOLD` (issue #69). Two facets sharing all **three**
+   vertices, in either winding, are duplicates: their interiors coincide,
+   an overlap of positive area, reported as `SELFINT_DUPLICATE` with
+   `p = q` the centroid (issue #113).
 3. **Narrow phase.** No shared vertex (issue #69): the exact `pair_cut`
    of the boolean (`fossil_tritri_exact`, exact `orient3d` signs and
    implicit section points). A common segment of positive length is a
@@ -100,14 +103,18 @@ face. It is watertight and one shell; `find_self_intersections` reports
    only along their common edges and is not reported. An edge fan with a
    degenerate facet is skipped by step 4. `sanitize` removes such facets.
 
-Not reported: duplicate facets (three shared vertices), which
-`remove_duplicate_facets` handles.
+Duplicate facets were not reported before issue #113: two copies of
+`cube-01.stl` merged into one surface, the second moved by exactly
+(0, 0.5, 0), overlap through 16 duplicates and edges they share, and gave
+no pair (moved by 0.5000001, 64 coplanar overlaps). `remove_duplicate_facets`
+(run by `sanitize`) still removes them; `resolve_self_intersections`
+skips them (nothing to cut).
 
-Six pairs in one surface, each a triangle in the plane z = 0 and a
+Seven pairs in one surface, each a triangle in the plane z = 0 and a
 second one placed against it, with the kind reported for it
 (`include_touching=.true.`):
 
-![six triangle pairs in a row, a stone triangle in the plane z = 0 and a teal one: the teal triangle piercing the stone one, reported CROSSING; touching its interior with one vertex, TOUCHING; overlapping it in the same plane, COPLANAR; sharing an edge and folded back over it in the plane, EDGE_FOLD (the shared edge in red); sharing an edge at an angle, none; lying above it, none](../../examples/images/ref-self-intersection-kinds.svg){.fossil-figure}
+![seven triangle pairs in a row, a stone triangle in the plane z = 0 and a teal one: the teal triangle piercing the stone one, reported CROSSING; touching its interior with one vertex, TOUCHING; overlapping it in the same plane, COPLANAR; sharing an edge and folded back over it in the plane, EDGE_FOLD (the shared edge in red); sharing an edge at an angle, none; lying above it, none; the same triangle with its winding reversed, DUPLICATE (its centroid in red)](../../examples/images/ref-self-intersection-kinds.svg){.fossil-figure}
 
 ## Pipeline (resolution)
 
@@ -169,12 +176,13 @@ Each record carries:
   length), `SELFINT_COPLANAR` (coplanar, overlapping interiors),
   `SELFINT_EDGE_FOLD` (sharing an edge, coplanar, folded over it),
   `SELFINT_SHEETS` (adjacent around a non-manifold edge with the same
-  direction: the sheets cross along the edge) or, with
+  direction: the sheets cross along the edge), `SELFINT_DUPLICATE` (the
+  same three vertices, either winding) or, with
   `include_touching`, `SELFINT_TOUCHING` (one common point, or coplanar
   boundaries meeting without area).
 - `pairs(i)%p`, `pairs(i)%q` — segment endpoints in world coordinates
   (the common point twice for a touch, the two centroids for a coplanar
-  overlap).
+  overlap, the centroid twice for a duplicate).
 
 ### Resolution
 
@@ -231,19 +239,19 @@ prints the facets, closure, shells, volume and remaining pairs):
 
 ![two unit cubes merged into one surface, drawn translucent, the second moved by (0.3, 0.4, 0.45); the 32 crossing segments find_self_intersections reports form one closed ember curve where the two boundaries cross](../../examples/images/ref-self-intersection-cubes.svg){.fossil-figure}
 
-On the dragon fixture (6588 facets) the same call reports 1191 pairs:
-1167 crossings and, since issue #69, 24 pairs of sheets crossing at its
-non-manifold edges. For a clean mesh (`cube-01.stl`, `bunny.stl`) it
+On the dragon fixture (6588 facets) the same call reports 1253 pairs:
+1167 crossings, 24 pairs of sheets crossing at its non-manifold edges
+(since issue #69) and 62 duplicate facets (since issue #113). For a clean mesh (`cube-01.stl`, `bunny.stl`) it
 returns no pair: shared edges and the fans around shared vertices never
 register as intersections.
 
 ## Visual reference
 
 The dragon fixture (6588 facets), drawn translucent, with the segment
-`p`–`q` of each of the 1191 pairs `find_self_intersections`
+`p`–`q` of each of the 1253 pairs `find_self_intersections`
 reports:
 
-![the dragon drawn translucent, the 1191 self-intersection segments find_self_intersections reports in ember, most of them at the head and the feet](../../examples/images/ref-self-intersection-dragon.svg){.fossil-figure}
+![the dragon drawn translucent, the 1253 self-intersection segments find_self_intersections reports in ember, most of them at the head and the feet](../../examples/images/ref-self-intersection-dragon.svg){.fossil-figure}
 
 Drawn opaque, the dragon looks fine: the crossings are small folds
 the eye does not catch. That's the *whole point*

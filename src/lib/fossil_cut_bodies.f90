@@ -39,10 +39,11 @@ module fossil_cut_bodies
 !<    the same side). The candidates are every inter-surface pair of triangles whose closed boxes meet, by a sweep along
 !<    x (`sweep_overlap`). Also an overlap: two sheets crossing along a shared edge (SELFINT_SHEETS) and the coplanar /
 !<    folded pairs of the same orientation among the inter-surface pairs of `find_self_intersections(include_touching=)`
-!<    of the merged surface, whose count is `contacts`. The sweep is ours because `find_self_intersections` misses pairs
-!<    in degenerate configurations: two unit cubes offset by exactly 0.5 along y give no pair at all (0.25 or 0.7 give
-!<    240 / 128). 2-D: a proper crossing of two segments, or two collinear segments overlapping over a positive length in
-!<    the same direction, among the inter-curve pairs of `curve%self_intersections` (exact orient2d);
+!<    of the merged surface (duplicate facets included, SELFINT_DUPLICATE since #113: an overlap when the orientations
+!<    agree, a contact otherwise), whose count is `contacts`. The sweep was added because `find_self_intersections` gave
+!<    no pair for two unit cubes offset by exactly 0.5 along y (0.25 or 0.7 give 240 / 128): their contacts are
+!<    duplicate facets and shared edges, reported since #113; the sweep stays as an independent check. 2-D: a proper
+!<    crossing of two segments, or two collinear segments overlapping over a positive length in the same direction, among the inter-curve pairs of `curve%self_intersections` (exact orient2d);
 !< 3. containment: with no such crossing, every shell (loop) of one body lies inside or outside the other. One vertex
 !<    per shell that lies on no facet of the other body (exact: orient3d zero and inside the closed triangle; 2-D
 !<    orient2d zero and inside the closed segment) is tested by the exact parity of the crossings of the +z line
@@ -75,7 +76,8 @@ use fossil_facet_object,       only : facet_object
 use fossil_line_query,         only : line_crossing_before, line_crossing_before_2d, seg_line_hit_oac, tri_line_hit_oac
 use fossil_predicates,         only : orient2d_xy, orient3d_xyz
 use fossil_rigid_pose,         only : rigid_pose_t, rigid_pose_2d_t, to_world
-use fossil_self_intersection,  only : intersection_pair_t, SELFINT_COPLANAR, SELFINT_EDGE_FOLD, SELFINT_SHEETS
+use fossil_self_intersection,  only : intersection_pair_t, SELFINT_COPLANAR, SELFINT_EDGE_FOLD, SELFINT_SHEETS, &
+                                      SELFINT_DUPLICATE
 use fossil_surface_stl_object, only : surface_stl_object, STATUS_OK, STATUS_INVALID_INPUT
 use penf,                      only : I4P, R8P
 
@@ -316,14 +318,16 @@ contains
          ov = .true.
       elseif (pierces(tri(:, pairs(k)%a), tri(:, pairs(k)%b)) .or. pierces(tri(:, pairs(k)%b), tri(:, pairs(k)%a))) then
          ov = .true.
-      elseif (pairs(k)%kind == SELFINT_COPLANAR .or. pairs(k)%kind == SELFINT_EDGE_FOLD) then
+      elseif (pairs(k)%kind == SELFINT_COPLANAR .or. pairs(k)%kind == SELFINT_EDGE_FOLD .or. &
+              pairs(k)%kind == SELFINT_DUPLICATE) then
          ov = dot_product(tri_normal(tri(:, pairs(k)%a)), tri_normal(tri(:, pairs(k)%b))) > 0._R8P
       endif
    enddo
    if (ov) return
-   ! crossings: an exact narrow phase of our own over the inter-surface pairs of overlapping boxes (sweep along x), as
-   ! `find_self_intersections` misses pairs in degenerate configurations (two unit cubes offset by exactly 0.5 along y
-   ! give no pair at all)
+   ! crossings: an exact narrow phase of our own over the inter-surface pairs of overlapping boxes (sweep along x). It
+   ! was added because `find_self_intersections` gave no pair for two unit cubes offset by exactly 0.5 along y (their
+   ! contacts are duplicate facets and shared edges); since #113 it reports the duplicates (SELFINT_DUPLICATE, above),
+   ! and the sweep is kept as an independent check (#113 decision D2)
    ov = sweep_overlap(tri, owner)
    if (ov) return
    ! containment: one vertex per shell, off the other surface, by the exact parity

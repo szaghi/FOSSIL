@@ -588,8 +588,10 @@ fobis fetch            # --update to re-fetch
   (`fossil_val_boolean_sweep`, 360 cases, 1e-4..1e-14), CSG chains.
 - **`find_self_intersections`**: every decision exact since issue #69 (`pair_cut` narrow phase, coplanar overlaps
   in the projection, exact coplanar pairs at a shared vertex, folds over a shared edge, sheets crossing along a
-  non-manifold edge by the exact fan order); duplicate facets (three shared vertices) are left to
-  `remove_duplicate_facets`.
+  non-manifold edge by the exact fan order); duplicate facets (three shared vertices, either winding) are reported
+  `SELFINT_DUPLICATE`, p = q = the centroid, since issue #113 (left to `remove_duplicate_facets` before, so two cubes
+  offset by exactly half a side, overlapping only through duplicates and shared edges, gave no pair);
+  `resolve_self_intersections` skips them, `cut_bodies`' overlap check counts same-orientation ones as overlaps.
 
 <!-- rtk-instructions v2 -->
 # RTK (Rust Token Killer) - Token-Optimized Commands

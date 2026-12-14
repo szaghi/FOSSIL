@@ -27,7 +27,7 @@ use fossil_vertex_pool_object, only : vertex_pool_object
 use fossil_winding_number, only : compute_winding_number => winding_number, WN_FOUR_PI => FOUR_PI, WN_DEFAULT_BETA => DEFAULT_BETA
 use fossil_hole_filling,   only : boundary_loop_t, extract_boundary_loops, triangulate_loop, refine_patch, fair_patch
 use fossil_self_intersection, only : intersection_pair_t, SELFINT_CROSSING, SELFINT_TOUCHING, SELFINT_COPLANAR, &
-                                     SELFINT_EDGE_FOLD, SELFINT_SHEETS, &
+                                     SELFINT_EDGE_FOLD, SELFINT_SHEETS, SELFINT_DUPLICATE, &
                                      compute_self_intersections => find_self_intersections
 use fossil_marching_cubes, only : compute_isosurface => extract_isosurface, MC_STATUS_OK
 use fossil_decimate, only : compute_decimate => decimate, &
@@ -79,6 +79,7 @@ private
 public :: surface_stl_object
 public :: proximity_pairs_of, first_impact
 public :: intersection_pair_t, SELFINT_CROSSING, SELFINT_TOUCHING, SELFINT_COPLANAR, SELFINT_EDGE_FOLD, SELFINT_SHEETS
+public :: SELFINT_DUPLICATE
 public :: SIGN_RAY_INTERSECTIONS, SIGN_SOLID_ANGLE, SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 public :: FEATURE_FACE, FEATURE_EDGE, FEATURE_VERTEX
 public :: sign_algorithm_from_string
@@ -4393,9 +4394,11 @@ contains
    !<   - `pairs` is allocated with exactly the number of intersections found
    !<     (zero-length allocation if none, never unallocated).
    !<   - Each record carries the pair of facet ids (`a < b`), the kind
-   !<     (`SELFINT_CROSSING`, `SELFINT_COPLANAR`, `SELFINT_TOUCHING`) and the
+   !<     (`SELFINT_CROSSING`, `SELFINT_COPLANAR`, `SELFINT_TOUCHING`,
+   !<     `SELFINT_EDGE_FOLD`, `SELFINT_SHEETS`, `SELFINT_DUPLICATE`) and the
    !<     3D intersection segment endpoints `p`, `q` (rounded; the two
-   !<     centroids for a coplanar overlap).
+   !<     centroids for a coplanar overlap, p = q = the centroid for a
+   !<     duplicate facet: the same three vertices, either winding, #113).
    !<   - Every decision is exact (issue #69). Adjacent facets meeting only at
    !<     the shared feature are not reported; touching pairs only with
    !<     `include_touching`.
@@ -4679,12 +4682,15 @@ contains
       return
    endif
    call self%find_self_intersections(pairs=pairs)
-   n = count(pairs(:)%kind /= SELFINT_SHEETS) ! sheets crossing along an edge need no cut: the patches split there
-   if (size(pairs) == 0) return
+   ! sheets crossing along an edge need no cut (the patches split there), nor do duplicate facets (issue #113: their
+   ! three vertices are shared, nothing to cut). Duplicates were not reported before #113: a surface whose pairs are all
+   ! duplicates returns here as one without pairs did, so every result is unchanged
+   if (count(pairs(:)%kind /= SELFINT_DUPLICATE) == 0) return
+   n = count(pairs(:)%kind /= SELFINT_SHEETS .and. pairs(:)%kind /= SELFINT_DUPLICATE)
    allocate(pa(n), pb(n))
    n = 0_I4P
    do k = 1, size(pairs)
-      if (pairs(k)%kind == SELFINT_SHEETS) cycle
+      if (pairs(k)%kind == SELFINT_SHEETS .or. pairs(k)%kind == SELFINT_DUPLICATE) cycle
       n = n + 1_I4P ; pa(n) = pairs(k)%a ; pb(n) = pairs(k)%b
    enddo
    call sync_patch_names(self)

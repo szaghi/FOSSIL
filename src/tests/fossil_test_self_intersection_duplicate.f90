@@ -7,10 +7,13 @@
 !< 3. One facet and its reversed twin: 1 pair.
 !< Controls, unchanged by the fix: the copy offset by 0.5000001 gives 64 pairs (128 with include_touching); one cube
 !< alone gives none.
+!< Every duplicate carries SELFINT_DUPLICATE, p = q.
+!< 5. resolve_self_intersections on the cubes of 1: nothing to cut, status OK, the surface unchanged (96 facets).
 !< Negative control (base 172ae0e): duplicates were never tested, so 1-3 report no pair.
 program fossil_test_self_intersection_duplicate
 
-use fossil,              only : surface_stl_object, intersection_pair_t, pose_from_axis_angle
+use fossil,              only : surface_stl_object, intersection_pair_t, pose_from_axis_angle, SELFINT_DUPLICATE, &
+                               BOOL_STATUS_OK
 use fossil_facet_object, only : facet_object
 use penf,                only : I4P, R8P
 use vecfor,              only : vector_R8P
@@ -20,8 +23,8 @@ implicit none
 type(intersection_pair_t), allocatable :: found(:)
 type(surface_stl_object)               :: s
 type(facet_object),        allocatable :: f(:)
-logical                                :: ok(4)
-integer(I4P)                           :: n, nd, k
+logical                                :: ok(5)
+integer(I4P)                           :: n, nd, k, st
 
 ! 1. offset 0.5
 call cubes(0.5_R8P, s, found)
@@ -57,6 +60,13 @@ call s%find_self_intersections(pairs=found)
 ok(4) = n == 64 .and. size(found) == 0
 print '(A,L1,A,I0,A,I0)', '4. controls: ', ok(4), '  offset 0.5000001 pairs ', n, '  one cube ', size(found)
 
+! 5. resolve_self_intersections skips duplicates: the offset-0.5 cubes come back unchanged, as before the kind existed
+call cubes(0.5_R8P, s, found)
+n = s%get_facets_number()
+call s%resolve_self_intersections(status=st)
+ok(5) = st == BOOL_STATUS_OK .and. s%get_facets_number() == n
+print '(A,L1,A,I0,A,I0)', '5. resolve skips duplicates: ', ok(5), '  status ', st, '  facets ', s%get_facets_number()
+
 print '(A,L1)', 'Are all tests passed? ', all(ok)
 if (.not. all(ok)) error stop 1
 contains
@@ -75,7 +85,8 @@ contains
    endsubroutine cubes
 
    subroutine duplicates(s, found, nd)
-   !< Number of reported pairs whose facets share their three vertices (exact coordinates).
+   !< Number of reported pairs whose facets share their three vertices (exact coordinates) and that carry the kind
+   !< SELFINT_DUPLICATE with p = q (the centroid).
    type(surface_stl_object),  intent(in), target :: s !< Surface.
    type(intersection_pair_t), intent(in)  :: found(:) !< Its pairs.
    integer(I4P),              intent(out) :: nd       !< Duplicates among them.
@@ -94,7 +105,8 @@ contains
             endif
          enddo
       enddo
-      if (shared == 3) nd = nd + 1
+      if (shared == 3 .and. found(k)%kind == SELFINT_DUPLICATE .and. found(k)%p%x == found(k)%q%x .and. &
+          found(k)%p%y == found(k)%q%y .and. found(k)%p%z == found(k)%q%z) nd = nd + 1
    enddo
    endsubroutine duplicates
 endprogram fossil_test_self_intersection_duplicate

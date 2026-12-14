@@ -21,7 +21,11 @@ module fossil_self_intersection
 !<
 !<   2. Adjacency filter: count the shared vertices. Vertex identity is
 !<      determined by the pool's `vertex_id` (when the pool is in use) or by
-!<      exact coordinate equality otherwise. Two or three shared: skip.
+!<      exact coordinate equality otherwise. Two shared: an edge, skipped
+!<      unless folded (step 3). Three shared: a duplicate facet (either
+!<      winding), reported SELFINT_DUPLICATE (issue #113; skipped before, so
+!<      two cubes overlapping only through duplicates and shared edges gave
+!<      no pair), p = q = its centroid.
 !<
 !<   3. Narrow phase. No shared vertex (issue #69): `pair_cut` (exact orient3d
 !<      signs, implicit section points; it replaced the floating Möller test,
@@ -83,6 +87,8 @@ integer(I4P), parameter, public :: SELFINT_COPLANAR = 3_I4P !< Coplanar, interio
 integer(I4P), parameter, public :: SELFINT_EDGE_FOLD = 4_I4P !< Sharing an edge, coplanar, folded over it.
 integer(I4P), parameter, public :: SELFINT_SHEETS = 5_I4P    !< Adjacent around a non-manifold edge with the same direction:
                                                              !< the sheets through the edge cross there.
+integer(I4P), parameter, public :: SELFINT_DUPLICATE = 6_I4P !< Exact duplicates: the same three vertices, either winding
+                                                             !< (interiors coincide; issue #113).
 integer(I4P), parameter :: COPLANAR_APART = 0_I4P, COPLANAR_TOUCH = 1_I4P, COPLANAR_OVERLAP = 2_I4P
 
 type :: intersection_pair_t
@@ -91,7 +97,7 @@ type :: intersection_pair_t
    integer(I4P)     :: a = 0_I4P  !< First facet id (always the smaller of the two).
    integer(I4P)     :: b = 0_I4P  !< Second facet id.
    integer(I4P)     :: kind = 1_I4P !< SELFINT_CROSSING, SELFINT_TOUCHING (include_touching), SELFINT_COPLANAR,
-                                    !< SELFINT_EDGE_FOLD, SELFINT_SHEETS.
+                                    !< SELFINT_EDGE_FOLD, SELFINT_SHEETS, SELFINT_DUPLICATE.
    type(vector_R8P) :: p          !< Segment start.
    type(vector_R8P) :: q          !< Segment end.
 endtype intersection_pair_t
@@ -374,7 +380,11 @@ contains
       call edge_fold(ta=fa%vertex, tb=fb%vertex, hit=hit, p=p, q=q)
       if (hit) kind = SELFINT_EDGE_FOLD
    case default
-      p = fa%vertex(1) ; q = p ! a duplicate facet (three shared vertices): left to remove_duplicate_facets
+      ! a duplicate facet (three shared vertices, either winding): the interiors coincide, an overlap of positive area
+      ! (issue #113: left to remove_duplicate_facets before, so an overlap made only of duplicates and shared edges went
+      ! unreported); p = q = the centroid
+      hit = .true. ; kind = SELFINT_DUPLICATE
+      p = (fa%vertex(1) + fa%vertex(2) + fa%vertex(3)) / 3._R8P ; q = p
    endselect
    endsubroutine test_pair
 
@@ -424,7 +434,8 @@ contains
    !< the wedges stays in {w, w + 1}); two cyclically adjacent facets with the same direction bound a wedge wound
    !< twice: the sheets cross there, and the pair is reported (SELFINT_SHEETS, p-q the edge). Only fans of 4 or more
    !< facets with as many +1 as -1 are examined (an unbalanced fan is an orientation or boundary defect, not a
-   !< crossing), and a fan with two facets in the same half-plane is skipped (coplanar folds, reported pairwise).
+   !< crossing), and a fan with two facets in the same half-plane is skipped (coplanar folds and duplicates, reported
+   !< pairwise: SELFINT_EDGE_FOLD, SELFINT_DUPLICATE).
    !< Vertex identity: exact coordinates.
    type(facet_object),                     intent(in)    :: facet(:) !< Facets.
    type(intersection_pair_t), allocatable, intent(inout) :: buf(:)   !< Accumulator.
