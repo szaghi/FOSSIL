@@ -57,7 +57,9 @@
 !<
 !< Usage: fossil_test_distance_bench [<stl_path> [<grid_n>]]
 !<        default <stl_path> = src/tests/dragon-fine.stl
-!<        default <grid_n>   = 40
+!<        default <grid_n>   = 40, at least 4 (and every FOSSIL_CLOSURE_TIMING size). The closure lines (`closure_lines`)
+!<        inflate the surface box by max(1.1, (N + 1) / (N - 1)), so the outermost centres stay outside a body that
+!<        fills its box (#123); at N = 3 the posed pass (shift of two spacings) puts the body between the centres
 !<
 !< `perf stat` companion (baseline cache-miss / IPC capture for issue #19):
 !<   perf stat -e cache-references,cache-misses,instructions,cycles \
@@ -190,7 +192,10 @@ if (argc >= 2) then
    call get_command_argument(2, arg2)
    read(arg2, *) grid_n
 endif
-if (grid_n < 2_I4P) grid_n = 2_I4P
+if (grid_n < 4_I4P) then ! the closure lines need solid and fluid centres, the posed body too (#123)
+   print '(A,I0)', 'fossil_test_distance_bench: <grid_n> must be >= 4, got ', grid_n
+   error stop 2
+endif
 #ifdef _OPENACC
 timing = .true.
 #else
@@ -215,6 +220,10 @@ if (env_status == 0 .and. len_trim(env_value) > 0) then
          read(env_value, *) n_sz
       else
          read(env_value(1:k - 1), *) n_sz ; env_value = env_value(k + 1:)
+      endif
+      if (n_sz < 4_I4P) then ! as <grid_n> (#123)
+         print '(A,I0)', 'fossil_test_distance_bench: FOSSIL_CLOSURE_TIMING sizes must be >= 4, got ', n_sz
+         error stop 2
       endif
       call closure_timing(n_sz, closure_mismatch)
       if (k == 0) exit
@@ -701,6 +710,7 @@ contains
       call cr%update_host
       mismatch = mismatch + ib_closure_mismatches(ch, cd) + ib_closure_mismatches(ch, cr)
       if (ch%n == 0 .or. .not. cr%on_device .or. .not. ch%with_curvature) mismatch = mismatch + 1
+      if (ch%n == 0) print '(A,I0,A)', '   closure lines (pass ', k, ') hold no ghost: the grid misses this body'
       call ib_closure_reset(cr)
    enddo
    call surface%exit_device
@@ -974,18 +984,23 @@ contains
    endfunction bits_diff
 
    subroutine closure_lines(nn, x, y, z, h, pose)
-   !< The lines of the closure-table cases: nn cell-centre points per axis over the surface box inflated by 10 %, their
-   !< spacing h (largest), the pose (0.2 rad about the box centre, a shift of two spacings).
+   !< The lines of the closure-table cases: nn >= 4 cell-centre points per axis over the surface box inflated by
+   !< f = max(1.1, (nn + 1) / (nn - 1)), their spacing h (largest), the pose (0.2 rad about the box centre, a shift of two
+   !< spacings). The outermost centres lie W (f (nn - 1) / nn - 1) / 2 >= W / (2 nn) beyond the faces of a box of width W,
+   !< so a body that fills its box keeps fluid points around it (#123: with 1.1 alone, nn <= 10 put every centre inside
+   !< the box, all solid for a cube, and the table was empty; nn = 11 put the outermost ones on its faces). f = 1.1 for
+   !< nn >= 21: those lines are unchanged.
    integer(I4P),           intent(in)  :: nn               !< Points per axis.
    real(R8P), allocatable, intent(out) :: x(:), y(:), z(:) !< Lines.
    real(R8P),              intent(out) :: h                !< Spacing.
    type(rigid_pose_t),     intent(out) :: pose             !< Pose.
    type(vector_R8P) :: lo, hi            !< Surface box.
-   real(R8P)        :: c(3), ext(3), ax(3) !< Box centre, extents, axis.
+   real(R8P)        :: c(3), ext(3), ax(3), f !< Box centre, extents, axis, inflation.
    integer(I4P)     :: m                 !< Counter.
 
    lo = surface%get_bmin() ; hi = surface%get_bmax()
-   c = 0.5_R8P * [lo%x + hi%x, lo%y + hi%y, lo%z + hi%z] ; ext = 1.1_R8P * [hi%x - lo%x, hi%y - lo%y, hi%z - lo%z]
+   f = max(1.1_R8P, real(nn + 1, R8P) / real(nn - 1, R8P)) ! 22 / 20 rounds to 1.1_R8P: nn >= 21 bit for bit
+   c = 0.5_R8P * [lo%x + hi%x, lo%y + hi%y, lo%z + hi%z] ; ext = f * [hi%x - lo%x, hi%y - lo%y, hi%z - lo%z]
    allocate(x(nn), y(nn), z(nn))
    do m = 1, nn
       x(m) = c(1) + ext(1) * ((m - 0.5_R8P) / nn - 0.5_R8P)
