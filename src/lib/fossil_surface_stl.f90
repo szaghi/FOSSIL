@@ -80,6 +80,7 @@ public :: surface_stl_object
 public :: proximity_pairs_of, first_impact
 public :: intersection_pair_t, SELFINT_CROSSING, SELFINT_TOUCHING, SELFINT_COPLANAR, SELFINT_EDGE_FOLD, SELFINT_SHEETS
 public :: SELFINT_DUPLICATE
+public :: DEFAULT_REBUILD_RATIO
 public :: SIGN_RAY_INTERSECTIONS, SIGN_SOLID_ANGLE, SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 public :: FEATURE_FACE, FEATURE_EDGE, FEATURE_VERTEX
 public :: sign_algorithm_from_string
@@ -131,6 +132,9 @@ type(vector_R8P), parameter :: RAY_DIR_Y = vector_R8P(0.1732050807568877_R8P, 1.
 type(vector_R8P), parameter :: RAY_DIR_Z = vector_R8P(0.2236067977499790_R8P, 0.1618033988749895_R8P, 1._R8P)
 
 ! Status codes returned via the optional `status` argument on mutating procedures.
+real(R8P), parameter :: DEFAULT_REBUILD_RATIO = 1.2_R8P !< update_vertices rebuilds a refitted SAH BVH whose cost ratio
+                                                      !< exceeds it (#125 step 1.3: the best of 1.05-2 on a dragon
+                                                      !< twisted by 720 degrees, fossil_val_refit_quality).
 integer(I4P), parameter :: STATUS_OK               = 0_I4P !< Success.
 integer(I4P), parameter :: STATUS_ALLOC_FAIL       = 1_I4P !< Allocation failure.
 integer(I4P), parameter :: STATUS_AMBIGUOUS_ARGS   = 2_I4P !< Conflicting optional arguments.
@@ -292,6 +296,7 @@ type :: surface_stl_object
       procedure, pass(self) :: line_crossings_many_device      !< line_crossings_many on the device (issue #40).
       procedure, pass(self) :: move                            !< Move rigidly by a pose, refit the tree (issue #41).
       procedure, pass(self) :: update_vertices                 !< New vertex positions, topology kept (#125).
+      procedure, pass(self) :: get_tree_cost_ratio             !< SAH cost of the tree over its cost when built (#125).
       procedure, pass(self) :: state_changes                   !< Fresh and dead points between two poses (issue #41).
       procedure, pass(self) :: wall_distance_many              !< Wall distance, body id, early cutoff (issue #42).
       procedure, pass(self) :: wall_distance_many_device       !< wall_distance_many on the device (issue #42).
@@ -4300,7 +4305,7 @@ contains
    if (was_on_device) call self%enter_device
    endsubroutine move
 
-   subroutine update_vertices(self, positions, status)
+   subroutine update_vertices(self, positions, status, rebuild_ratio)
    !< New positions of the vertices of a deforming surface, its topology kept (issue #125, #109 WP5).
    !<
    !< `positions(3, nv)` is indexed by vertex-pool id (nv = `get_vertex_pool()%vertex_count()`, the ids of
@@ -4309,13 +4314,18 @@ contains
    !< routine): facet metrix, bounding box, area, volume, centroid, pseudo-normals and their payload, the winding cache,
    !< `tri_vertices`; the SAH BVH is refitted, an octree rebuilt; connectivity, shells and bodies are kept. Feature edges
    !< and thin sizes are dropped (stale); the shape operator of `build_curvature` is rebuilt if it was built (#125 D2).
+   !< Tree (#125 D3): refitted, then rebuilt when its SAH cost (`get_tree_cost_ratio`) exceeds `rebuild_ratio` times
+   !< its cost at the last build (default DEFAULT_REBUILD_RATIO; huge: never, 1: whenever it grew); results are the same
+   !< either way, only the query time changes.
    !< A device copy (`enter_device`) is refreshed. Without contact, every query equals the one of the same facets
-   !< analyzed from scratch (bit for bit; at an exact tie between facets either may be reported; the fast winding number
-   !< sums over the tree's nodes, so its value follows the refitted tree, its sign does not change).
+   !< analyzed from scratch, bit for bit except at a tie (the closest feature an edge or vertex shared by facets: either
+   !< may be reported, the foot to a few ulps, the distance to the last bit); the fast winding number sums over the
+   !< tree's nodes, so its value follows the tree, its sign does not change.
    !< STATUS_INVALID_INPUT, the surface unchanged: no facets, `positions` not [3, nv], or a non-finite coordinate.
    class(surface_stl_object), intent(inout)         :: self          !< Surface.
    real(R8P),                 intent(in)            :: positions(:,:) !< New positions [3, nv], by pool id.
    integer(I4P),              intent(out), optional :: status        !< STATUS_OK or STATUS_INVALID_INPUT.
+   real(R8P),                 intent(in),  optional :: rebuild_ratio !< Rebuild above this cost ratio (default 1.2).
    integer(I4P)                                     :: f, k, vid     !< Counters.
    logical                                          :: was_on_device, curvature !< State to restore.
 
@@ -4339,21 +4349,39 @@ contains
       enddo
    enddo
    call self%compute_metrix
-   call refresh_moved_geometry(self)
+   if (present(rebuild_ratio)) then
+      call refresh_moved_geometry(self, rebuild_ratio)
+   else
+      call refresh_moved_geometry(self, DEFAULT_REBUILD_RATIO)
+   endif
    if (curvature) call self%build_curvature
    if (was_on_device) call self%enter_device
    if (present(status)) status = STATUS_OK
    endsubroutine update_vertices
 
-   subroutine refresh_moved_geometry(self)
+   pure function get_tree_cost_ratio(self) result(ratio)
+   !< SAH cost of the surface's tree over its cost when it was last built (#125): 1 after `analyze` or a rebuild, grows
+   !< as `move` / `update_vertices` refit it; 1 for an octree.
+   class(surface_stl_object), intent(in) :: self  !< Surface.
+   real(R8P)                             :: ratio !< Ratio.
+
+   ratio = self%aabb%cost_ratio()
+   endfunction get_tree_cost_ratio
+
+   subroutine refresh_moved_geometry(self, rebuild_ratio)
    !< What `move` and `update_vertices` recompute after the vertices moved, the facet metrix and the vertex pool being
-   !< up to date: the tree (SAH BVH refitted, an octree rebuilt), area, volume, centroid, pseudo-normals and their
-   !< payload, the winding cache, `tri_vertices`.
-   type(surface_stl_object), intent(inout) :: self !< Surface.
-   integer(I4P)                            :: ff   !< Counter.
+   !< up to date: the tree (SAH BVH refitted, and rebuilt when `rebuild_ratio` is given and its cost ratio exceeds it;
+   !< an octree rebuilt), area, volume, centroid, pseudo-normals and their payload, the winding cache, `tri_vertices`.
+   type(surface_stl_object), intent(inout)        :: self          !< Surface.
+   real(R8P),                intent(in), optional :: rebuild_ratio !< Rebuild a refitted SAH BVH above this cost ratio.
+   integer(I4P)                                   :: ff            !< Counter.
 
    if (self%aabb%get_tree_kind() == AABB_TREE_SAH_BVH) then
       call self%aabb%refit(facet=self%facet)
+      if (present(rebuild_ratio)) then
+         if (self%aabb%cost_ratio() > rebuild_ratio) &
+            call self%aabb%initialize(facet=self%facet, largest_edge_len=self%largest_edge_len())
+      endif
    else
       call self%aabb%initialize(facet=self%facet, largest_edge_len=self%largest_edge_len())
    endif

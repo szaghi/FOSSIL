@@ -579,9 +579,27 @@ call body%update_vertices(positions, status=status)
 - **What is dropped:** feature edges (`build_features`) and thin sizes (`build_thin`); call them again if needed. The
   shape operator of `build_curvature` is rebuilt when it was built, so the closure table's curvatures follow the
   shape.
-- **Results.** Without contact, every query equals the one of the same facets built from scratch, bit for bit. At an
-  edge or a vertex two facets tie: either may be reported, and its foot is the same point to a few ulps. The fast
-  winding number sums over the tree's nodes, so its value follows the refitted tree; its sign does not change.
+- **Results.** Without contact, every query equals the one of the same facets built from scratch, bit for bit, except
+  at a tie: where the closest feature is an edge or a vertex shared by facets, either facet may be reported, its foot
+  is the same point to a few ulps, and the distance may differ in the last bit (another tree's box pruning can keep
+  another of the tied facets; 9 values of one ulp among 496 000 compared on the 720-degree twist of `fossil_val_refit_quality`). The fast winding number
+  sums over the tree's nodes, so its value follows the tree; its sign does not change.
+- **The tree.** A refit keeps the tree's topology and widens the boxes of facets that moved apart, which slows the
+  queries without changing their results. `update_vertices` rebuilds the tree when its surface-area cost
+  (`get_tree_cost_ratio()`, the cost over the cost at the last build) exceeds `rebuild_ratio`, default
+  `DEFAULT_REBUILD_RATIO` = 1.2 (huge: never; 1: whenever it grew). One update and one batch of 8000 queries per
+  stage, 30 stages (`fossil_val_refit_quality`, gfortran -O2, one thread):
+
+  | deformation | cost ratio at the end | never rebuilt | rebuilt every stage | default 1.2 |
+  |---|---|---|---|---|
+  | bunny stretched to aspect 4 | 0.987 | 5.29 s | 5.27 s | 5.24 s, 0 rebuilds |
+  | dragon-fine twisted by 90° | 1.007 | 1.99 s | 2.05 s | 2.10 s, 0 rebuilds |
+  | dragon-fine twisted by 720° | 2.407 | 2.67 s | 2.43 s | 2.25 s, 4 rebuilds |
+
+  On the 720° twist a refitted query costs 1.39x a rebuilt one at a cost ratio of 1.26 and 1.85x at 2.0; ratios of
+  1.1, 1.5 and 2 give 2.29, 2.39 and 2.49 s. A smooth stretch or a moderate twist never loosens the tree.
+- **Cost.** One `update_vertices` takes 0.10 s on the bunny (69 451 facets) and 0.030 s on dragon-fine (24 318),
+  3.6-4.0 times less than building the same facets from scratch (`adopt_facets`, which analyzes).
 - **Refusals.** A wrong shape of `positions` or a non-finite coordinate returns `STATUS_INVALID_INPUT` and leaves the
   surface unchanged. A device copy (`enter_device`) is refreshed.
 

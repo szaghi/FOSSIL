@@ -183,6 +183,7 @@ type :: aabb_tree_object
    type(facet_distance_payload), allocatable, public :: payload(:) !< Flat distance SoA (issue #19 §B1). PUBLIC for device access (Step 5).
    logical                             :: is_initialized=.false. !< Sentinel to check is AABB tree is initialized.
    logical                             :: use_index=.true.       !< Dispatch knob: .true.=use index tree, .false.=brute-force scan.
+   real(R8P)                           :: sah_built=0._R8P       !< SAH BVH: `sah_cost()` when the tree was last built (#125).
    real(R8P)                           :: reach=0._R8P           !< Octree: max distance of a facet point from the box of its
                                                                  !< node (a node holds the facets whose centroid it contains);
                                                                  !< 0 for the BVH, whose boxes bound their facets (issue #82).
@@ -225,6 +226,8 @@ type :: aabb_tree_object
       procedure, pass(self), private :: build_distance_payload        !< Flatten BVH leaf facets into the contiguous distance SoA (issue #19 §B1).
       procedure, pass(self) :: build_winding_payload !< Build the per-node fast-winding-number cache (issue #29).
       procedure, pass(self) :: refit                 !< Refit the SAH BVH to moved facets, same topology (issue #41).
+      procedure, pass(self) :: sah_cost              !< Surface-area cost of the SAH BVH as it stands (#125).
+      procedure, pass(self) :: cost_ratio            !< sah_cost() over the cost at the last build (#125).
       procedure, pass(self) :: enumerate_children                    !< List the allocated children of a node (octree or BVH).
       procedure, pass(self), private :: distance_node                 !< Update best squared distance by iterative explicit-stack traversal from a node (issue #20 §Step 3).
       procedure, pass(self), private :: distance_node_with_region     !< Update (best d^2, best facet id, best region) by iterative explicit-stack traversal (issue #20 §Step 3).
@@ -680,6 +683,7 @@ contains
       ! are not used.
       if (present(facet)) then
          call self%build_bvh_sah(facet=facet)
+         self%sah_built = self%sah_cost()
       else
          self%is_initialized = .true.   ! degenerate: empty tree
       endif
@@ -832,6 +836,43 @@ contains
    enddo
    call self%build_distance_payload(facet)
    endsubroutine refit
+
+   pure function sah_cost(self) result(cost)
+   !< Surface-area cost of the SAH BVH as it stands (#125): the sum over its nodes of the node box's area, times the
+   !< facet count for a leaf, over the root box's area (the expected number of box and facet tests of a random ray, the
+   !< quantity the builder minimises; independent of a uniform scaling). A refit keeps the topology and grows the boxes
+   !< of facets that moved apart, so the cost grows; 0 for an octree or an empty tree.
+   class(aabb_tree_object), intent(in) :: self !< AABB tree.
+   real(R8P)                           :: cost !< Cost.
+   real(R8P)                           :: area, root !< Box areas.
+   type(vector_R8P)                    :: lo, hi !< Box.
+   integer(I4P)                        :: n, w !< Node, weight.
+
+   cost = 0._R8P
+   if (self%tree_kind /= AABB_TREE_SAH_BVH .or. self%nodes_number <= 0_I4P) return
+   root = 0._R8P
+   do n = 0_I4P, self%nodes_number - 1_I4P
+      lo = self%node(n)%bmin() ; hi = self%node(n)%bmax()
+      area = 2._R8P * ((hi%x - lo%x) * (hi%y - lo%y) + (hi%y - lo%y) * (hi%z - lo%z) + (hi%z - lo%z) * (hi%x - lo%x))
+      if (n == 0_I4P) root = area
+      w = 1_I4P
+      if (self%node(n)%get_left_child() == 0_I4P .and. self%node(n)%get_right_child() == 0_I4P) &
+         w = self%node(n)%facet_id_count()
+      cost = cost + area * w
+   enddo
+   if (root > 0._R8P) cost = cost / root
+   endfunction sah_cost
+
+   pure function cost_ratio(self) result(ratio)
+   !< `sah_cost()` over the cost when the tree was last built (#125): 1 right after a build, grows as refits loosen
+   !< it; 1 for an octree or an empty tree.
+   class(aabb_tree_object), intent(in) :: self  !< AABB tree.
+   real(R8P)                           :: ratio !< Ratio.
+
+   ratio = 1._R8P
+   if (self%tree_kind == AABB_TREE_SAH_BVH .and. self%nodes_number > 0_I4P .and. self%sah_built > 0._R8P) &
+      ratio = self%sah_cost() / self%sah_built
+   endfunction cost_ratio
 
    pure subroutine build_distance_payload(self, facet)
    !< Flatten every BVH leaf's facets into the tree's contiguous
@@ -1296,6 +1337,7 @@ contains
    lhs%is_initialized = rhs%is_initialized
    lhs%use_index      = rhs%use_index
    lhs%reach          = rhs%reach
+   lhs%sah_built      = rhs%sah_built
    endsubroutine aabb_tree_assign_aabb_tree
 
    ! private methods
