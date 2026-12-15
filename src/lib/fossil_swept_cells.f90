@@ -388,7 +388,7 @@ contains
    type(swept_cells_2d_t), intent(out)           :: sw       !< Swept geometry.
    integer(I4P),           intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_2d_t),  intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                intent(in),  optional :: exact    !< Exact translation path (default .true.).
+   logical,                intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    integer(I4P),           intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    logical,                intent(in),  optional :: check_input !< Check the curve for self-intersections.
    type(piece_map_2d_t),   intent(out), optional :: map      !< Piece map of the step (issue #102).
@@ -412,7 +412,7 @@ contains
    real(R8P),              intent(in)            :: x(:), y(:) !< Cell edges (strictly increasing).
    type(swept_cells_2d_t), intent(out)           :: sw       !< Swept geometry.
    integer(I4P),           intent(in),  optional :: nq       !< Gauss nodes (default 4).
-   logical,                intent(in),  optional :: exact    !< Exact paths (default .true.).
+   logical,                intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    integer(I4P),           intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    logical,                intent(in),  optional :: check_input !< Check the curve for self-intersections.
    real(R8P),              intent(out), optional :: outflow_u(:,:) !< Time-integrated outflow of the faces u = x_i (+u).
@@ -449,7 +449,7 @@ contains
    type(swept_cells_2d_t), intent(out)           :: sw       !< Swept geometry.
    integer(I4P),           intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_2d_t),  intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                intent(in),  optional :: exact    !< Exact translation path (default .true.).
+   logical,                intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    integer(I4P),           intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    logical,                intent(in),  optional :: check_input !< Check the curve for self-intersections.
    logical,                intent(in),  optional :: refine   !< Gauss path: event cells per event interval (#104).
@@ -476,7 +476,7 @@ contains
    logical,                intent(in)            :: device   !< End-pose cut cells on the device.
    integer(I4P),           intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_2d_t),  intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                intent(in),  optional :: exact    !< Exact translation path (default .true.).
+   logical,                intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    integer(I4P),           intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    logical,                intent(in),  optional :: check_input !< Check the curve for self-intersections.
    type(piece_map_2d_t),   intent(out), optional :: map      !< Piece map of the step (issue #102).
@@ -6572,7 +6572,11 @@ contains
    !< motion: with `poses`, `status = STATUS_INVALID_INPUT` and nothing is computed. Without `map` every other output is
    !< unchanged.
    !< `error_estimate` and `refine` (issue #104): as `swept_cells_2d` (the residual is a volume, the face change an area).
-   !< Measured with `refine` (32^3, 0.5-2 cells per step): 2.7-22 times the Gauss call, about the exact path's cost.
+   !< Choosing the path of a rotation (#124 D5): the default is the exact one, the reference, whose cost grows with the
+   !< mesh vertices and edges each grid plane meets: 14-72 s per call at 32^3 on bodies of 4100-5400 facets, 250-600 s at
+   !< 64^3. `exact=.false., refine=.true.` gives the same faces to round-off (largest difference 6e-11 of a face) in
+   !< about a quarter of that on those bodies, and in the same time on a cone of 128 facets. `exact=.false.` alone takes
+   !< 0.2-0.6 s there, with face errors of 3e-4 to 0.1 of a face. Table on the moving-bodies page.
    type(surface_stl_object), intent(in)            :: surface  !< Surface (body frame).
    type(rigid_pose_t),       intent(in)            :: pose0    !< Pose at the start.
    type(rigid_pose_t),       intent(in)            :: pose1    !< Pose at the end.
@@ -6580,7 +6584,7 @@ contains
    type(swept_cells_3d_t),   intent(out)           :: sw       !< Swept geometry.
    integer(I4P),             intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_t),       intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                  intent(in),  optional :: exact    !< Exact translation path (default .true.).
+   logical,                  intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    logical,                  intent(in),  optional :: check_input !< Check the surface for self-intersections
                                                                   !< (`find_self_intersections`; see swept_cells_2d).
    integer(I4P),             intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
@@ -6626,7 +6630,7 @@ contains
    type(swept_cells_3d_t),   intent(out)           :: sw       !< Swept geometry.
    integer(I4P),             intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_t),       intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                  intent(in),  optional :: exact    !< Exact paths (default .true.).
+   logical,                  intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    integer(I4P),             intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    integer(I4P),             intent(in),  optional :: chunk_cells !< Section cells per launch set (default 2^22);
                                                                   !< caps the memory, never changes an output bit.
@@ -6655,7 +6659,7 @@ contains
    integer(I4P),             intent(in)            :: chunk    !< Section cells per launch set (dev).
    integer(I4P),             intent(in),  optional :: nq       !< Gauss nodes (default 4).
    type(rigid_pose_t),       intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
-   logical,                  intent(in),  optional :: exact    !< Exact translation path (default .true.).
+   logical,                  intent(in),  optional :: exact    !< Exact paths, translation and rotation (default .true.).
    logical,                  intent(in),  optional :: check_input !< Check the surface for self-intersections.
    integer(I4P),             intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
    type(piece_map_3d_t),     intent(out), optional :: map      !< Piece map of the step (issue #102 step 2).

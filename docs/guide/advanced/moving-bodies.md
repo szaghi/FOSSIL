@@ -287,6 +287,36 @@ checks the input: the exact paths assume a wall that does not cross itself
 `cleared` and `covered` flag the cells with no fluid at one pose and
 fluid at the other.
 
+### Which path for a rotation in 3-D
+
+The default, the exact path, is the reference: use it to check a result, or when the body has few facets. A solver that
+rotates a body of thousands of facets should pass `exact=.false., refine=.true.`: the same faces to round-off, for about
+a quarter of the time. Plain Gauss (`exact=.false.`) is an order of magnitude cheaper again, and its face errors are
+those of the table ([#124](https://github.com/szaghi/FOSSIL/issues/124)).
+
+Measured on v3.4.0 at 32³ (gfortran -O2, one thread, one run each on a machine with other work: take the times as
+indicative). "Step" is the displacement of the body's outermost point in cells. The last two columns are the largest
+difference of a time-averaged face aperture from the exact path, over the cell face area:
+
+| body | step | exact [s] | Gauss + `refine` [s] | Gauss, nq = 4 [s] | `refine` − exact | Gauss − exact |
+|---|---|---|---|---|---|---|
+| sphere, 5372 facets | 0.5 | 19.8 | 4.9 | 0.61 | 6.4·10⁻¹³ | 3.4·10⁻⁴ |
+| | 1 | 37.6 | 9.4 | 0.63 | 2.0·10⁻¹³ | 1.1·10⁻³ |
+| | 2 | 71.9 | 20.1 | 0.62 | 3.5·10⁻¹⁵ | 4.1·10⁻³ |
+| torus, 4144 facets | 0.5 | 14.3 | 3.8 | 0.52 | 6.1·10⁻¹¹ | 1.1·10⁻² |
+| | 1 | 29.1 | 6.8 | 0.49 | 2.9·10⁻¹² | 3.4·10⁻² |
+| | 2 | 57.2 | 15.3 | 0.53 | 5.0·10⁻¹⁵ | 1.1·10⁻¹ |
+| cone, 128 facets | 0.5 | 1.1 | 1.2 | 0.16 | 8.5·10⁻¹² | 6.5·10⁻³ |
+| | 1 | 2.0 | 2.0 | 0.17 | 1.0·10⁻¹² | 2.0·10⁻² |
+| | 2 | 3.8 | 4.2 | 0.16 | 3.3·10⁻¹⁵ | 4.8·10⁻² |
+
+- `refine` gains where the mesh is fine, 3.6–4.3 times on the sphere and the torus, and nothing on the cone.
+- `refine` and exact agree to 10⁻¹² of a face in five of the nine cases; the largest differences are at the small steps
+  of the torus and the cone. The largest per-cell residual of `refine` is 1.6·10⁻¹² of a cell.
+- Both grow with the step, because a longer step holds more events. At 64³ the exact path takes 250–600 s per call.
+
+In 2-D the exact path is also the fast one up to 2 cells per step: keep the default.
+
 ### On the device
 
 `swept_cells_3d_device(surface, pose0, pose1, x, y, z, sw, ...)` and `swept_cells_2d_device(curve, pose0, pose1, x, y,
@@ -675,9 +705,9 @@ apart from the ties above, and its distance and wall velocity converge at second
   - Measured (issue #104; ellipse and NACA 0012 at 256², sphere and cone at 32³; 0.5, 1 and 2 cells per step): the
     largest per-cell residual is 7·10⁻⁴ to 0.45 of a cell at nq = 4, and still 2·10⁻⁴ to 0.15 at nq = 8.
   - `error_estimate` includes the residual since issue #104; the face change alone understated it a hundredfold.
-  - `refine=.true.` makes the residual round-off: 1.1–2.2 times the Gauss call in 2-D, 2.7–22 times in 3-D, about
-    the exact path's cost there. It stays off by default (the owner's decision on #104: too slow in 3-D for a
-    default). In 2-D the exact rotation path is now cheaper than both up to 2 cells per step (0.07–0.65 of a Gauss
+  - `refine=.true.` makes the residual round-off: 1.1–2.2 times the Gauss call in 2-D, 2.7–32 times in 3-D (see
+    [Which path for a rotation in 3-D](#which-path-for-a-rotation-in-3-d)). It stays off by default (the owner's
+    decision on #104: too slow in 3-D for a default). In 2-D the exact rotation path is now cheaper than both up to 2 cells per step (0.07–0.65 of a Gauss
     call, issue #104), so there the exact path is also the fast one.
   - The piece map's multi-track cells do not inherit the error: they integrate per event interval on every path.
 - **Spurious force oscillations are not addressed.** Exact swept volumes remove the fresh/dead volume source that
