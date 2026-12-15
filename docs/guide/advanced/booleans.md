@@ -162,6 +162,28 @@ round-off" case, united without and with `weld`:
   exactly coincident and opposite, and the union is one shell, the
   2 × 1 × 1 box.
 
+### Operands that cross themselves
+
+`boolean` needs operands that do not intersect themselves, and it does
+not check. Here two overlapping unit cubes, merged into one surface, lose
+a third cube:
+
+<<< @/examples/snippets/ref_boolean_operands.f90
+
+<<< @/examples/output/ref_boolean_operands.ansi{ansi}
+
+- **Unchecked**, the status is OK, but the result is not manifold and its
+  volume is wrong.
+- **Repaired first**, the result is a solid with the analytic volume,
+  1.218125.
+
+`boolean` leaves the check to the caller for two reasons
+([#124](https://github.com/szaghi/FOSSIL/issues/124)). On both operands
+it costs 22 to 32 % of the boolean (two tori of 928 to 36 656 facets).
+And an exact result rounded to doubles can fold a sliver by an ulp, which
+the exact check reports: a boolean that refused such operands could refuse
+its own results in a chain of operations.
+
 ## Visual reference
 
 Two unit cubes offset diagonally by `(0.5, 0.5, 0.5)` (`cube-01.stl`, the
@@ -451,9 +473,9 @@ gates its case, the sphere translated by 1e-6.
   such edge. The volume is right; `is_manifold()` is false, as it should be.
 
 - **Self-intersection in inputs** (each surface intersecting itself)
-  produces undefined results. Run
-  [`surface%resolve_self_intersections`](/guide/api/surface-stl-object)
-  first if you suspect this is your case.
+  produces undefined results, with `BOOL_STATUS_OK`: it is the caller's
+  contract, not checked. See
+  [Operands that cross themselves](#operands-that-cross-themselves).
 
 - **CDT failures** (`BOOL_STATUS_CDT_FAILED`): the exact triangulation of
   a facet cannot fail on cuts that meet only at their ends. Cuts that

@@ -1832,7 +1832,13 @@ and full pipeline on the [§1.1 feature page](/guide/advanced/booleans).
 Pre-conditions for clean output: both inputs must be watertight
 manifold solids with outward-oriented normals (run `sanitize_normals`
 if you're not sure). Both must have their AABB tree built (true after
-`load_from_file` / `analyze` / `adopt_facets`).
+`load_from_file` / `analyze` / `adopt_facets`). Neither may intersect
+itself: `boolean` does not check, and returns `BOOL_STATUS_OK` with an
+undefined result. Check with
+[`find_self_intersections`](#find_self_intersections), repair with
+[`resolve_self_intersections`](#resolve_self_intersections):
+
+<<< @/examples/snippets/ref_boolean_operands-check.f90
 
 **Example.**
 

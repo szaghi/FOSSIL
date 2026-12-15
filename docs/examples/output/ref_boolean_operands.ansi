@@ -1,0 +1,4 @@
+$ ref_boolean_operands
+unchecked: status 0, volume  1.26362, manifold F
+body: 32 self-intersecting facet pairs
+repaired:  status 0, volume  1.21813, manifold T, 0 self-intersecting pairs

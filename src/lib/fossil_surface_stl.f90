@@ -4631,9 +4631,11 @@ contains
    !< @note Pre-conditions for clean output:
    !<       - both inputs are watertight, manifold solids
    !<       - both have outward-oriented normals (run `sanitize_normals` first)
-   !<       - cuts between A and B do not produce inputs that trip the CDT's
-   !<         convex-flip-greedy recovery (see fossil_dt docstring); on
-   !<         degenerate inputs, returns BOOL_STATUS_CDT_FAILED.
+   !<       - neither intersects itself. This is the caller's contract and is
+   !<         not checked: a self-intersecting operand gives an undefined,
+   !<         possibly non-manifold result with BOOL_STATUS_OK. Check with
+   !<         `find_self_intersections` (both operands: 22-32 % of the
+   !<         boolean's time), repair with `resolve_self_intersections`.
    !<
    !< ## Zero-area facets (issues #98, #99)
    !<
