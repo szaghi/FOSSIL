@@ -38,7 +38,8 @@ facets that realize it, 583 on the dragon and 45 on the cube (ember). The figure
   equal distance keeps the smaller pair. Once the best is 0 (contact), a pair after it in (facet_self, facet_other)
   order is not evaluated: its distance is ≥ 0 and it loses the tie rule. Before, every later pair with overlapping
   boxes was still classified exactly, though it could not win.
-- **Cost.** `pairs=` returns the number of facet pairs the call evaluated. Two 12-facet cubes (one tree leaf each,
+- **Cost.** `pairs=` returns the number of facet pairs the call evaluated. It is a diagnostic: the value may change
+  between releases, while the distance, the witnesses and the facets do not depend on it. Two 12-facet cubes (one tree leaf each,
   the `distance_to.cubes` line of `fossil_val_perf`): 27.3 evaluations per call apart (of 144; the box gaps allow no
   fewer than 26.7 in any order) and 3.4 in contact, 14.8 µs per call (35.9 µs before WP5); the dragon (fine) against a
   posed copy, 1.26 ms per call (3.3 ms). Part of the gain is the exact core: `pair_cut` orders the section points of

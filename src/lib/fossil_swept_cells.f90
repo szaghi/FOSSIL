@@ -6628,7 +6628,8 @@ contains
    type(rigid_pose_t),       intent(in),  optional :: poses(:) !< Poses at the Gauss nodes.
    logical,                  intent(in),  optional :: exact    !< Exact paths (default .true.).
    integer(I4P),             intent(out), optional :: status   !< STATUS_OK or STATUS_INVALID_INPUT.
-   integer(I4P),             intent(in),  optional :: chunk_cells !< Section cells per launch set (default 2^22).
+   integer(I4P),             intent(in),  optional :: chunk_cells !< Section cells per launch set (default 2^22);
+                                                                  !< caps the memory, never changes an output bit.
    logical,                  intent(in),  optional :: refine   !< Gauss path: event cells per event interval (#104).
    type(piece_map_3d_t),     intent(out), optional :: map      !< Piece map of the step (issue #105 step 3).
    integer(I8P),             intent(in),  optional :: chunk_bytes !< Workspace bytes per launch set of the map's items.

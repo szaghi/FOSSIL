@@ -343,7 +343,8 @@ contains
    real(R8P),              intent(out)        :: pa(3), pb(3) !< Witness points.
    logical,                intent(out)        :: meet         !< Contact.
    type(rigid_pose_t),     intent(in), optional :: pose_a, pose_b !< Poses of the two bodies (default: as they are).
-   integer(I4P),           intent(out), optional :: pairs        !< Facet pairs evaluated by the pair function.
+   integer(I4P),           intent(out), optional :: pairs        !< Facet pairs evaluated (a diagnostic: may change
+                                                               !< between releases).
    real(R8P),    allocatable                  :: hb(:)        !< Heap: bounds.
    integer(I4P), allocatable                  :: hn(:, :)     !< Heap: node pairs.
    integer(I4P)                               :: hs, na, nb, ca(MAX_CHILDREN), cb(MAX_CHILDREN), nca, ncb, i, j
@@ -491,7 +492,8 @@ contains
    real(R8P),              intent(in)            :: tolerance      !< Contact tolerance.
    real(R8P),              intent(in)            :: cap            !< Largest step wanted (1 - s).
    real(R8P),              intent(out)           :: step           !< Safe step (0 if a pair is within tol / 2).
-   integer(I4P),           intent(out), optional :: pairs          !< Facet pairs evaluated exactly.
+   integer(I4P),           intent(out), optional :: pairs          !< Facet pairs evaluated exactly (a diagnostic: may
+                                                                   !< change between releases).
    integer(I4P), allocatable                     :: stk(:, :), tmp(:, :) !< Node-pair stack.
    integer(I4P)                                  :: ns, na, nb, ca(MAX_CHILDREN), cb(MAX_CHILDREN), nca, ncb, i, j, k, l
    integer(I4P)                                  :: np             !< Pairs evaluated.
@@ -663,7 +665,7 @@ contains
    real(R8P),          intent(out) :: pa(3), pb(3)
    logical,            intent(out) :: meet
    type(rigid_pose_t), intent(in), optional :: pose_a, pose_b
-   integer(I4P),       intent(out), optional :: pairs !< Facet pairs evaluated by the pair function.
+   integer(I4P),       intent(out), optional :: pairs !< Facet pairs evaluated (a diagnostic: may change between releases).
    integer(I4P)                    :: i, j, np
 
    d2 = huge(1._R8P) ; ia = 0_I4P ; ib = 0_I4P ; pa = 0._R8P ; pb = 0._R8P ; meet = .false. ; np = 0_I4P

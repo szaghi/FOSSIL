@@ -7638,7 +7638,8 @@ contains
    !< of the two trees (`fossil_body_distance`), bit-identical to the brute-force minimum, with the closest facets
    !< (ties: the lexicographically smallest pair) and the witness points. 0 with `intersecting` when they touch or
    !< cross (exact classification). Both surfaces as they are (placed by `move` or a transform, trees current).
-   !< `pairs`: the facet pairs evaluated by the triangle-triangle distance (the cost of the call).
+   !< `pairs`: the facet pairs evaluated by the triangle-triangle distance (the cost of the call). A diagnostic: its
+   !< value may change between releases, the other results do not depend on it.
    class(surface_stl_object), intent(in)            :: self         !< Surface.
    class(surface_stl_object), intent(in)            :: other        !< Other body.
    real(R8P),                 intent(out)           :: distance     !< Distance.
@@ -7680,7 +7681,8 @@ contains
    !< CCD_INITIAL_CONTACT (toi = 0), CCD_NOT_CONVERGED (cap hit: toi a certified lower bound), CCD_INVALID_INPUT (an
    !< empty body, tolerance <= 0). Default tolerance: 1e-6 of the larger bounding-box diagonal. The witnesses (world
    !< frame) and the closest facets are those at toi. `directional=.true.` adds C2A's per-pair directional step
-   !< (`body_safe_step`, the larger of the two certified steps is taken); `pairs` counts its exact pair evaluations.
+   !< (`body_safe_step`, the larger of the two certified steps is taken); `pairs` counts its exact pair evaluations (a
+   !< diagnostic: its value may change between releases).
    class(surface_stl_object), intent(in), target    :: self           !< Body A.
    class(surface_stl_object), intent(in), target    :: other          !< Body B.
    type(rigid_pose_t),        intent(in)            :: pose_self0, pose_self1   !< Poses of A at s = 0, 1.

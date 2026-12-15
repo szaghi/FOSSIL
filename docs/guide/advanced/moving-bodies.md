@@ -299,7 +299,8 @@ bit, on every path: exact translation, exact rotation, Gauss and explicit poses.
   events and `isolate_zeros` on the host (they are at most 1 % of a call). It slices every node through a plane sweep,
   and one multi-block launch per chunk cuts all the sections on their own grids.
 - Each face then adds over its nodes in node order on one device thread: the same additions in the same order.
-- The optional `chunk_cells` caps the device memory of a launch set without changing a bit.
+- The optional `chunk_cells` (default 2²² section cells) caps the device memory of a launch set. It never changes an
+  output bit: lower it when the device runs out of memory.
 
 **In 2-D** only the end poses move to the device on the translation and Gauss paths. The faces, measured at 94–99.9 %
 of a call, stay on the host, so the twin gains nothing measurable there. The exact rotation (issue #104) integrates
