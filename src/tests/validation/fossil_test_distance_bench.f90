@@ -35,6 +35,10 @@
 !<      mismatches`, the closure table of `fd_closure_3d`, WP1 step 04, every field by bits, copied back and resident,
 !<      posed with velocities and ILW crossings too; `closure bodies device vs serial mismatches`, the table of
 !<      `fd_closure_3d_bodies` over two posed copies of the surface, #109 WP3 step 01, copied back and resident;
+!<      `deformed closure device vs serial mismatches`, a copy of the surface deformed by update_vertices while mapped,
+!<      its closure and the wall velocity of its vertices by transfer_to_closure, #125 step 2.2 (with the timing tables
+!<      also a row per 64^3 / 128^3 lines: update, resident closure, device transfer; FOSSIL_DEFORMED_TIMING=1 prints
+!<      those rows without the other tables);
 !<      `load samples device vs serial mismatches`, the load samples of
 !<      `load_samples_3d`, #109 WP2 step 01, order 3 with three probes on the closure lines, copied back and resident,
 !<      posed too; `load samples bodies device vs serial mismatches`, the samples of `load_samples_3d_bodies` over the
@@ -143,6 +147,8 @@ integer                       :: closure_mismatch          !< Closure table: dev
 integer                       :: closure_ghosts            !< Ghosts of the closure-table case.
 integer                       :: bodies_mismatch           !< Closure table of two bodies: device vs CPU (WP3 step 01).
 integer                       :: bodies_ghosts             !< Ghosts of the two-bodies case.
+integer                       :: deformed_mismatch         !< Closure of a deforming body: device vs CPU (#125 step 2.2).
+integer                       :: deformed_ghosts           !< Ghosts of the deforming-body case.
 integer                       :: loads_mismatch            !< Load samples: device vs CPU mismatches (WP2 step 01).
 integer                       :: lbodies_mismatch          !< Load samples of two bodies: device vs CPU (WP3 step 02).
 integer                       :: lbodies_samples           !< Load samples of two bodies.
@@ -377,6 +383,8 @@ call closure_case(mismatch=closure_mismatch, ghosts=closure_ghosts)
 rich_ok = rich_ok .and. closure_mismatch == 0
 call closure_bodies_case(mismatch=bodies_mismatch, ghosts=bodies_ghosts)
 rich_ok = rich_ok .and. bodies_mismatch == 0
+call deformed_closure_case(mismatch=deformed_mismatch, ghosts=deformed_ghosts)
+rich_ok = rich_ok .and. deformed_mismatch == 0
 call loads_case(mismatch=loads_mismatch, samples=loads_samples, lmismatch=iloads_mismatch)
 rich_ok = rich_ok .and. loads_mismatch == 0 .and. iloads_mismatch == 0
 call loads_bodies_case(mismatch=lbodies_mismatch, samples=lbodies_samples)
@@ -503,6 +511,8 @@ print '(A,I0)',      '   posed device vs serial mismatches: ', posed_mismatch
 print '(A,I0)',      '   probe device vs serial mismatches: ', probe_mismatch
 print '(A,I0)',      '   curvature device vs serial mismatches: ', curvature_mismatch
 print '(A,I0,A,I0,A)', '   closure device vs serial mismatches: ', closure_mismatch, '  (', closure_ghosts, ' ghosts)'
+print '(A,I0,A,I0,A)', '   deformed closure device vs serial mismatches: ', deformed_mismatch, '  (', deformed_ghosts, &
+                       ' ghosts)'
 print '(A,I0,A,I0,A)', '   closure bodies device vs serial mismatches: ', bodies_mismatch, '  (', bodies_ghosts, ' ghosts)'
 print '(A,I0,A,I0,A)', '   load samples device vs serial mismatches: ', loads_mismatch, '  (', loads_samples, ' samples)'
 print '(A,I0,A,I0,A)', '   load samples bodies device vs serial mismatches: ', lbodies_mismatch, '  (', lbodies_samples, &
@@ -716,6 +726,86 @@ contains
    call surface%exit_device
    if (timing) call closure_timing(grid_n, mismatch, x, y, z, h, pose)
    endsubroutine closure_case
+
+   subroutine deformed_closure_case(mismatch, ghosts)
+   !< The closure of a deforming body on the device (#125 step 2.2): a copy of the surface loaded from the file, its shape
+   !< operator built, mapped by enter_device, then update_vertices on the mapped body (a non-uniform radial pulsation
+   !< about the box centre: x -> c + (1 + 0.06 (x - c)_z / L) (x - c), L the largest box side), then fd_closure_3d copied
+   !< back and resident against the host on the lines of `closure_lines` (reach 3, three probes, ILW), and the vertex
+   !< velocities 0.06 (x - c)_z / L (x - c) at the feet and the ILW crossings by transfer_to_closure on the resident table
+   !< (device) against the host table; every field by bits. With the timing tables: update_vertices of the mapped body,
+   !< the resident closure and the device transfer on 64^3 and 128^3 lines (best of 5 after a warm-up), and the share
+   !< of the update in a stage (#125 D5: a device-side update only if update / closure > 0.25 at 128^3).
+   integer, intent(out)              :: mismatch !< Mismatches.
+   integer, intent(out)              :: ghosts   !< Ghosts.
+   type(surface_stl_object)          :: sf       !< The deforming body.
+   type(vertex_pool_object), pointer :: pool     !< Its vertex pool.
+   type(ib_closure_t)                :: ch, cd, cr !< Host, device, resident tables.
+   type(rigid_pose_t)                :: pose     !< Pose of closure_lines (unused).
+   type(vector_R8P)                  :: lo, hi, cc !< Box, a vertex.
+   real(R8P), allocatable            :: x(:), y(:), z(:), pos(:,:), vel(:,:), fh(:,:), fd(:,:), ih(:,:,:), id(:,:,:)
+   real(R8P)                         :: h, c(3), el, s, t(3), t0
+   integer(I4P)                      :: i, k, nn
+
+   call sf%load_from_file(file_name=trim(stl_path), guess_format=.true.)
+   call sf%build_curvature
+   call sf%enter_device
+   pool => sf%get_vertex_pool()
+   lo = sf%get_bmin() ; hi = sf%get_bmax()
+   c = 0.5_R8P * [lo%x + hi%x, lo%y + hi%y, lo%z + hi%z] ; el = max(hi%x - lo%x, hi%y - lo%y, hi%z - lo%z)
+   allocate(pos(3, pool%vertex_count()), vel(3, pool%vertex_count()))
+   do i = 1, pool%vertex_count()
+      cc = pool%coord(i)
+      s = 0.06_R8P * (cc%z - c(3)) / el
+      pos(:, i) = c + (1._R8P + s) * ([cc%x, cc%y, cc%z] - c)
+      vel(:, i) = s * ([cc%x, cc%y, cc%z] - c)
+   enddo
+   call sf%update_vertices(pos)
+   call closure_lines(grid_n, x, y, z, h, pose)
+   call fd_closure_3d(sf, x, y, z, [3_I4P, 3_I4P, 3_I4P], ch, lengths=[h, 2 * h, 3 * h], ilw=.true.)
+   call fd_closure_3d(sf, x, y, z, [3_I4P, 3_I4P, 3_I4P], cd, lengths=[h, 2 * h, 3 * h], ilw=.true., device=.true.)
+   call fd_closure_3d(sf, x, y, z, [3_I4P, 3_I4P, 3_I4P], cr, lengths=[h, 2 * h, 3 * h], ilw=.true., resident=.true.)
+   allocate(fh(3, ch%n), fd(3, ch%n), ih(3, 6, ch%n), id(3, 6, ch%n))
+   call transfer_to_closure(sf, ch, fh, vertex_field=vel, ilw_values=ih)
+   call transfer_to_closure(sf, cr, fd, vertex_field=vel, ilw_values=id, device=.true.)
+   call cr%update_host
+   mismatch = ib_closure_mismatches(ch, cd) + ib_closure_mismatches(ch, cr) + count(fh /= fd) + count(ih /= id)
+   if (ch%n == 0 .or. .not. cr%on_device .or. .not. ch%with_curvature) mismatch = mismatch + 1
+   ghosts = ch%n
+   call ib_closure_reset(cr)
+   call get_environment_variable('FOSSIL_DEFORMED_TIMING', env_value, status=env_status)
+   if (timing .or. (env_status == 0 .and. trim(env_value) == '1')) then
+      print '(A)', 'deformed closure timing [s] (best of 5): lines, update_vertices (mapped), closure resident, '// &
+                   'transfer device, update / closure'
+      do k = 1, 2
+         nn = merge(64_I4P, 128_I4P, k == 1)
+         call closure_lines(nn, x, y, z, h, pose)
+         t = huge(1._R8P)
+         do i = 1, 6 ! the first call warms up
+            t0 = wall_clock() ; call sf%update_vertices(pos) ; if (i > 1) t(1) = min(t(1), wall_clock() - t0)
+            t0 = wall_clock()
+            call fd_closure_3d(sf, x, y, z, [3_I4P, 3_I4P, 3_I4P], cr, lengths=[h, 2 * h, 3 * h], ilw=.true., resident=.true.)
+            if (i > 1) t(2) = min(t(2), wall_clock() - t0)
+            if (allocated(fd)) deallocate(fd, id)
+            allocate(fd(3, cr%n), id(3, 6, cr%n))
+            t0 = wall_clock() ; call transfer_to_closure(sf, cr, fd, vertex_field=vel, ilw_values=id, device=.true.)
+            if (i > 1) t(3) = min(t(3), wall_clock() - t0)
+            call ib_closure_reset(cr)
+         enddo
+         print '(I6,A,3F11.5,F9.3)', nn, '^3', t, t(1) / t(2)
+      enddo
+   endif
+   call sf%exit_device
+   endsubroutine deformed_closure_case
+
+   function wall_clock() result(t)
+   !< Wall clock [s], after the device's queue is drained.
+   real(R8P)      :: t
+   integer(I8P)   :: c, r
+
+   !$acc wait
+   call system_clock(c, r) ; t = real(c, R8P) / real(r, R8P)
+   endfunction wall_clock
 
    subroutine closure_bodies_case(mismatch, ghosts)
    !< fd_closure_3d_bodies on the device, copied back and resident (then update_host), against the host (#109 WP3 step 01):

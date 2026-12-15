@@ -226,7 +226,9 @@ curve mapped by `enter_device`, after `build_curvature` if it is built) every st
 pipeline: the node states, the ghost count, scan and fill, the body-frame points, the closest-point queries, the
 wall data, the probes and their visibility, the curvature, the ILW crossings and their queries. Nothing goes back to
 the host between the stages. With `resident=.true.` the table is left mapped (`table%on_device`): a device solver
-reads its arrays with `present`, through pointer aliases of the members.
+reads its arrays with `present`, through pointer aliases of the members. A deforming body repeats per stage
+`update_vertices` (which refreshes the mapped body), the resident table, and `transfer_to_closure(device=.true.)` of
+its vertex velocities on it; the costs are in the [device page](/guide/advanced/device-distance#the-closure-table).
 
 ![a marching-cubes sphere of radius 0.5 on node lines of spacing 0.05: the table built resident on the device, then brought back, the feet of the ghosts of its lower half in gold, each with its normal to the first probe in ember](../../examples/images/ref-fd-closure-resident.svg){.fossil-figure}
 

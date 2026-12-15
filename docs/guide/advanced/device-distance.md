@@ -449,6 +449,22 @@ GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 
 (112 001 ghosts around dragon-fine) takes 0.18 s against 2.6 s on one CPU core, bound by double-precision kernels; at
 16³ the device is not faster. See [resident use on the device](/guide/advanced/fd-closure#resident-use-on-the-device).
 
+A deforming body (#125) runs the same table each stage after `update_vertices` on the mapped body (the update refreshes
+the device copy) and the wall velocity of its vertices by `transfer_to_closure` on the resident table. The bench lines
+`deformed closure device vs serial mismatches` (distance and curve benches) compare the table and the velocities at
+the feet and the ILW crossings with the host, bit for bit, and must be 0. RTX 4070, nvfortran 26.9, dragon-fine (a
+non-uniform radial pulsation, the shape operator built), best of 5:
+
+| lines | `update_vertices` (mapped) | closure, resident | transfer, device | update / closure |
+|---|---|---|---|---|
+| 64³ | 0.078 s | 0.082 s | 0.0012 s | 0.95 |
+| 128³ | 0.077 s | 0.213 s | 0.0029 s | 0.36 |
+| NACA 0012, 1024² (2-D) | 0.00056 s | 0.0064 s | 0.0003 s | 0.09 |
+
+The update is host work: on one CPU core (gfortran) 0.030 s of recompute and 0.029 s of shape operator for
+dragon-fine, so the re-map of the refreshed arrays is about 0.02 s, 9 % of the 128³ closure. A device-side update
+(#125 D5) would save that share; the recompute and the shape operator are the larger part.
+
 ## Known limitations
 
 - **SAH BVH only.** The octree is not supported on the device. The original

@@ -29,7 +29,9 @@ program fossil_test_curve_bench
 !< `curvature device vs serial mismatches` (WP1 step 03: `principal_curvatures=` / `principal_directions=` of
 !< `query_many_device` against `query_many`, posed too), and `closure device vs serial mismatches` (WP1 step 04: the
 !< closure table of `fd_closure_2d`, device and resident against the host, every field by bits, posed with velocities
-!< and ILW crossings too), and `closure bodies device vs serial mismatches` (#109 WP3 step 01: `fd_closure_2d_bodies`
+!< and ILW crossings too), `deformed closure device vs serial mismatches` (#125 step 2.2: a NACA 0012 deformed by
+!< update_vertices while mapped, its closure and the wall velocity of its vertices by transfer_to_closure, device and
+!< resident against the host; with n >= 256 a timing row at 1024^2), and `closure bodies device vs serial mismatches` (#109 WP3 step 01: `fd_closure_2d_bodies`
 !< over two posed copies of the curve, 0.55 of the box width apart, device and resident against the host, every field by
 !< bits), and `load samples device vs serial mismatches` (#109 WP2 step 01: `load_samples_2d`, device
 !< and resident against the host, every field by bits, posed too), and `load samples bodies device vs serial mismatches`
@@ -146,6 +148,7 @@ call bodies_2d_case
 call chain_case
 call swept_case
 call map_case
+call deformed_closure_case
 print '(A,L1)', 'Are all tests passed? ', ok
 if (.not. ok) error stop 1
 
@@ -1560,6 +1563,74 @@ contains
       x(k) = a(1) + (b(1) - a(1)) * (k - 1) / real(n, R8P) ; y(k) = a(2) + (b(2) - a(2)) * (k - 1) / real(n, R8P)
    enddo
    endsubroutine grid_edges
+
+   subroutine deformed_closure_case
+   !< The closure of a deforming curve on the device (#125 step 2.2): a NACA 0012 (2000 vertices) mapped by enter_device,
+   !< then update_vertices (a heave and a camber line: v + 0.03 + 0.04 sin(pi u)) on the mapped curve, then fd_closure_2d
+   !< copied back and resident against the host (n^2 cell-centre lines, reach 3, three probes, ILW), and the wall velocity
+   !< of its vertices (0.04 pi cos(pi u) per unit time along v) by transfer_to_closure on the resident table (device)
+   !< against the host table; every field by bits (`deformed closure device vs serial mismatches`). With n >= 256 also a
+   !< timing row at 1024^2: update_vertices of the mapped curve, the resident closure, the device transfer (best of 5).
+   type(curve_object)        :: cv         !< Curve.
+   type(ib_closure_t)        :: ch, cd, cr !< Host, device, resident tables.
+   real(R8P), allocatable    :: u(:), v(:), du(:), dv(:), vel(:,:), x(:), y(:), fh(:,:), fd(:,:), ih(:,:,:), id(:,:,:)
+   real(R8P)                 :: h, t(3), t0
+   integer(I4P)              :: i, bad, nn, rep_
+
+   allocate(u(2000), v(2000), du(2000), dv(2000), vel(2, 2000))
+   call naca0012(1000_I4P, u, v)
+   call cv%adopt_loops(u=u, v=v, loop_sizes=[2000_I4P])
+   call cv%build_curvature
+   call cv%enter_device
+   do i = 1, 2000
+      du(i) = u(i) ; dv(i) = v(i) + 0.03_R8P + 0.04_R8P * sin(PI * u(i))
+      vel(:, i) = [0._R8P, 0.04_R8P * PI * cos(PI * u(i))]
+   enddo
+   call cv%update_vertices(du, dv)
+   nn = n
+   h = 2._R8P / nn
+   x = [(-0.5_R8P + 2._R8P * (i - 0.5_R8P) / nn, i = 1, nn)] ; y = [(-0.5_R8P + (i - 0.5_R8P) / nn, i = 1, nn)]
+   call fd_closure_2d(cv, x, y, [3_I4P, 3_I4P], ch, lengths=[h, 2 * h, 3 * h], ilw=.true.)
+   call fd_closure_2d(cv, x, y, [3_I4P, 3_I4P], cd, lengths=[h, 2 * h, 3 * h], ilw=.true., device=.true.)
+   call fd_closure_2d(cv, x, y, [3_I4P, 3_I4P], cr, lengths=[h, 2 * h, 3 * h], ilw=.true., resident=.true.)
+   allocate(fh(2, ch%n), fd(2, ch%n), ih(2, 4, ch%n), id(2, 4, ch%n))
+   call transfer_to_closure(cv, ch, fh, vertex_field=vel, ilw_values=ih)
+   call transfer_to_closure(cv, cr, fd, vertex_field=vel, ilw_values=id, device=.true.)
+   call cr%update_host
+   bad = ib_closure_mismatches(ch, cd) + ib_closure_mismatches(ch, cr) + count(fh /= fd) + count(ih /= id)
+   if (ch%n == 0 .or. .not. cr%on_device .or. .not. cv%is_curvature_built()) bad = bad + 1
+   print '(A,I0,A,I0,A)', '   deformed closure device vs serial mismatches: ', bad, '  (', ch%n, ' ghosts)'
+   ok = ok .and. bad == 0
+   call ib_closure_reset(cr)
+   if (n >= 256) then
+      nn = 1024 ; h = 2._R8P / nn
+      x = [(-0.5_R8P + 2._R8P * (i - 0.5_R8P) / nn, i = 1, nn)] ; y = [(-0.5_R8P + (i - 0.5_R8P) / nn, i = 1, nn)]
+      t = huge(1._R8P)
+      do rep_ = 1, 6 ! the first call warms up
+         t0 = wall() ; call cv%update_vertices(du, dv) ; if (rep_ > 1) t(1) = min(t(1), wall() - t0)
+         t0 = wall()
+         call fd_closure_2d(cv, x, y, [3_I4P, 3_I4P], cr, lengths=[h, 2 * h, 3 * h], ilw=.true., resident=.true.)
+         if (rep_ > 1) t(2) = min(t(2), wall() - t0)
+         if (allocated(fd)) deallocate(fd, id)
+         allocate(fd(2, cr%n), id(2, 4, cr%n))
+         t0 = wall() ; call transfer_to_closure(cv, cr, fd, vertex_field=vel, ilw_values=id, device=.true.)
+         if (rep_ > 1) t(3) = min(t(3), wall() - t0)
+         call ib_closure_reset(cr)
+      enddo
+      print '(A,3F10.5,A,F6.3)', 'deformed closure timing 1024^2 [s]: update, closure resident, transfer device ', t, &
+            '  update / closure ', t(1) / t(2)
+   endif
+   call cv%exit_device
+   endsubroutine deformed_closure_case
+
+   function wall() result(t)
+   !< Wall clock [s], after the device's queue is drained.
+   real(R8P)       :: t
+   integer(I8P)    :: c, r
+
+   !$acc wait
+   call system_clock(c, r) ; t = real(c, R8P) / real(r, R8P)
+   endfunction wall
 
    subroutine naca0012(m, x, y)
    !< NACA 0012 with a closed trailing edge, 2m vertices, cosine spacing, counter-clockwise.
