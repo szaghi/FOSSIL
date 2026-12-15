@@ -81,6 +81,7 @@ public :: proximity_pairs_of, first_impact
 public :: intersection_pair_t, SELFINT_CROSSING, SELFINT_TOUCHING, SELFINT_COPLANAR, SELFINT_EDGE_FOLD, SELFINT_SHEETS
 public :: SELFINT_DUPLICATE
 public :: DEFAULT_REBUILD_RATIO
+public :: compute_pseudo_normals_all, compute_pseudo_normals_via_pool
 public :: SIGN_RAY_INTERSECTIONS, SIGN_SOLID_ANGLE, SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 public :: FEATURE_FACE, FEATURE_EDGE, FEATURE_VERTEX
 public :: sign_algorithm_from_string
@@ -830,12 +831,7 @@ contains
       ! index for incident-facet enumeration. Used by SIGN_PSEUDO_NORMAL distance
       ! queries; deferring until requested would require analyze to be called twice
       ! in practice, so compute up-front. Cost is one pass over the facet array.
-      block
-         integer(I4P) :: ff
-         do ff = 1, self%facets_number
-            call compute_pseudo_normals_via_pool(self%facet(ff), self%facet, self%vertex_pool)
-         enddo
-      end block
+      call compute_pseudo_normals_all(self%facet, self%vertex_pool)
       ! Issue #20 §Step 5 -- flatten the per-facet pseudo-normals into the device-
       ! mappable SoA. Built once here (after the per-facet pnormals exist), held
       ! for the lifetime of the surface, copied to device by `enter_device`. No
@@ -3824,7 +3820,7 @@ contains
    !< `facet_id` (1..facets_number). Pure-POD layout: no allocatable components,
    !< nothing the device cannot `copyin` shallowly.
    !<
-   !< Called by `analyze` after `compute_pseudo_normals_via_pool` has populated
+   !< Called by `analyze` after `compute_pseudo_normals_all` has populated
    !< the per-facet `normal`, `edge_pnormal`, `vertex_pnormal`. Strictly mechanical
    !< unpack of `vector_R8P` -> scalar SoA; bit-exact equivalent to the host
    !< `pseudo_normal_for_region` selector by construction.
@@ -4388,9 +4384,7 @@ contains
    call self%compute_area
    call self%compute_volume
    call self%compute_centroid
-   do ff = 1, self%facets_number
-      call compute_pseudo_normals_via_pool(self%facet(ff), self%facet, self%vertex_pool)
-   enddo
+   call compute_pseudo_normals_all(self%facet, self%vertex_pool)
    call self%build_pnormal_payload
    call self%aabb%build_winding_payload(facet=self%facet, wn=self%wn_payload)
    do ff = 1, self%facets_number
@@ -8141,6 +8135,64 @@ contains
       write(file_unit) facets_number
    endif
    endsubroutine stl_save_header
+
+   subroutine compute_pseudo_normals_all(facet, pool)
+   !< Edge and vertex pseudo-normals of every facet (issue #126 step 1.2): the same values as
+   !< `compute_pseudo_normals_via_pool` called per facet, bit for bit, with each vertex's angle-weighted sum computed
+   !< once (per facet corner before: every vertex fan summed by each facet around it, 6x on a closed mesh).
+   !<
+   !< The sum of a vertex is over `pool%facets_at(vid, k)`, k = 1..count, in that order, whichever facet asks: so one
+   !< sum per vertex, copied to every corner, is the per-corner sum. Each corner angle is evaluated once (a corner lies
+   !< in its vertex's fan once). A facet with a vertex id outside the pool takes the per-facet routine.
+   type(facet_object),       intent(inout) :: facet(1:) !< Facets (normals, connectivity, vertex ids set).
+   type(vertex_pool_object), intent(in)    :: pool      !< Vertex pool with its inverted index.
+   type(vector_R8P), allocatable           :: vpn(:)    !< Vertex pseudo-normals [nv].
+   integer(I4P)                            :: nv, nf, vid, f, e, v, k, kn, f_n, v_n !< Counters.
+   real(R8P)                               :: ang       !< Corner angle.
+
+   nf = size(facet, kind=I4P)
+   nv = pool%vertex_count()
+   allocate(vpn(max(nv, 0_I4P)))
+   do vid = 1_I4P, nv
+      vpn(vid) = vector_R8P(0._R8P, 0._R8P, 0._R8P)
+      kn = pool%facets_at_count(vid)
+      do k = 1, kn
+         call pool%facets_at(vid, k, f_n, v_n)
+         if (f_n < 1 .or. f_n > nf) cycle
+         ang = facet(f_n)%vertex_angle(v_n)
+         vpn(vid) = vpn(vid) + ang * facet(f_n)%normal
+      enddo
+      call vpn(vid)%normalize()
+   enddo
+   do f = 1_I4P, nf
+      if (any(facet(f)%vertex_id < 1_I4P) .or. any(facet(f)%vertex_id > nv)) then
+         call pseudo_normals_fallback(f)
+         cycle
+      endif
+      do e = 1, 3
+         if (facet(f)%fcon_edge(e) > 0) then
+            facet(f)%edge_pnormal(e) = facet(f)%normal + facet(facet(f)%fcon_edge(e))%normal
+            call facet(f)%edge_pnormal(e)%normalize()
+         else
+            facet(f)%edge_pnormal(e) = facet(f)%normal
+         endif
+      enddo
+      do v = 1, 3
+         facet(f)%vertex_pnormal(v) = vpn(facet(f)%vertex_id(v))
+      enddo
+   enddo
+   contains
+      subroutine pseudo_normals_fallback(ff)
+      !< The per-facet routine on a copy (the array is its read-only argument).
+      integer(I4P), intent(in) :: ff !< Facet.
+      type(facet_object)       :: w  !< Copy.
+
+      w = facet(ff)
+      call compute_pseudo_normals_via_pool(w, facet, pool)
+      facet(ff)%edge_pnormal = w%edge_pnormal
+      facet(ff)%vertex_pnormal = w%vertex_pnormal
+      endsubroutine pseudo_normals_fallback
+   endsubroutine compute_pseudo_normals_all
 
    subroutine compute_pseudo_normals_via_pool(self, facet, pool)
    !< Compute edge and vertex pseudo-normals for one facet, using the pool's

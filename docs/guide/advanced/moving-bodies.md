@@ -598,8 +598,10 @@ call body%update_vertices(positions, status=status)
 
   On the 720° twist a refitted query costs 1.39x a rebuilt one at a cost ratio of 1.26 and 1.85x at 2.0; ratios of
   1.1, 1.5 and 2 give 2.29, 2.39 and 2.49 s. A smooth stretch or a moderate twist never loosens the tree.
-- **Cost.** One `update_vertices` takes 0.10 s on the bunny (69 451 facets) and 0.030 s on dragon-fine (24 318),
-  3.6-4.0 times less than building the same facets from scratch (`adopt_facets`, which analyzes).
+- **Cost.** One `update_vertices` takes 0.032 s on the bunny (69 451 facets) and 0.0078 s on dragon-fine (24 318),
+  8-11 times less than building the same facets from scratch (`adopt_facets`, which analyzes). Most of it was the
+  vertex pseudo-normals: each vertex's angle-weighted sum is now computed once and copied to its corners (it was
+  recomputed by every facet around the vertex, 6 times on a closed mesh), with the same bits.
 - **Refusals.** A wrong shape of `positions` or a non-finite coordinate returns `STATUS_INVALID_INPUT` and leaves the
   surface unchanged. A device copy (`enter_device`) is refreshed.
 
