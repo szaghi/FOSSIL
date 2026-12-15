@@ -198,6 +198,16 @@ $$\mathbf{v} = \mathbf{V} + \boldsymbol{\omega} \times (\mathbf{x}_f - \mathbf{c
 
 the exact velocity field of the rigid motion at that instant (in 2-D ω is a scalar, ω × r = ω (−r_v, r_u)).
 
+A deforming body (`update_vertices`, [deforming bodies](/guide/advanced/moving-bodies#deforming-bodies)) adds the
+velocity of its vertices, given per vertex-pool id in the body frame: `transfer_to_closure(body, closure, vd,
+vertex_field=vertex_velocities, ilw_values=vi, pose=pose)` interpolates them at every foot (and ILW crossing) with the
+foot's barycentric weights, and the wall velocity is `closure%velocity + R vd` (R the pose's rotation; no pose: the
+sum alone). The transfer is the one of [moving fields](/guide/advanced/surface-loads#moving-fields-between-the-wall-and-the-grid),
+on the host or on the device (a resident table is read there). A velocity linear on each facet is reproduced exactly:
+an affine motion x = A X + b with vertex velocities A' X gives A' A⁻¹ (x − b) at every foot and crossing to 2.2·10⁻¹⁶,
+posed or not, 3-D and 2-D (`fossil_test_deforming_velocity`). A recipe:
+[closure table of a deforming body](/manual/cookbook#closure-table-of-a-deforming-body).
+
 ![the ellipse at its pose, turned by 0.3 rad and moved along u, spinning at 2 rad per unit time about the pose's origin (the teal dot) and moving at 0.5 along u: the wall velocity at every second foot as an ember segment](../../examples/images/ref-fd-closure-velocity.svg){.fossil-figure}
 
 With a pose the ghosts and the ILW crossings are those of the body moved by the pose (the geometry the cut cells of

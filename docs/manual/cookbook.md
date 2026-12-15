@@ -1373,6 +1373,24 @@ With `pose=` the world-frame point is mapped into the body frame, and the tree b
 `pose_from_axis_angle` rotates about the origin, so the translation sets the pivot. A corner of the rotated cube reaches x = 0.5 +
 sqrt(2)/2, so the point is inside it, 0.0050 from a face. See [moving bodies](/guide/advanced/moving-bodies).
 
+### Closure table of a deforming body
+
+<<< @/examples/snippets/ck_deforming_closure.f90
+
+<<< @/examples/output/ck_deforming_closure.ansi{ansi}
+
+![a coarse sphere drawn translucent, the unit cube's 48 facets with their vertices moved onto a sphere of radius 0.6, ghost points in teal below its equator and, at their feet, ember segments of the wall velocity pointing outward](../examples/images/ck-deforming-closure.svg){.fossil-figure}
+
+<<< @/examples/output/figck-deforming-closure.ansi{ansi}
+
+Each stage the solver passes the new vertex positions (by vertex-pool id) to `update_vertices` and their velocities to
+`transfer_to_closure`, which interpolates them at every foot with the foot's barycentric weights (also at the ILW
+crossings, with `ilw_values=`). A velocity field linear on a facet is reproduced exactly; here the vertices move along
+the sphere's radius, so between them the wall velocity is a little slower than 0.3 and leans along the facet. With a
+pose, add the closure's rigid velocity to the transfer rotated by the pose. See
+[deforming bodies](/guide/advanced/moving-bodies#deforming-bodies) and
+[wall velocity](/guide/advanced/fd-closure#wall-velocity).
+
 ### Swept volume of a moving body on a grid
 
 <<< @/examples/snippets/ck_swept_cells.f90
