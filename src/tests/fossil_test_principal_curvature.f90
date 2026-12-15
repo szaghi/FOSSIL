@@ -17,11 +17,18 @@ program fossil_test_principal_curvature
 !<   operator with rotated directions (equal to the posed query to round-off).
 !< - Refusals: not built (host and device), a wrong output size, a surface re-analyzed after the build.
 !< - `eig_sym2_oac`: an exact umbilic gives the first basis vector; a diagonal matrix its sorted eigenpairs.
+!< - #126 step 1.3: `build_jet_curvature` without `status` computes the cotangent / angle-defect fallback only when a
+!<   vertex keeps it; H, K, principal curvatures and directions equal the call with `status` (which always computes it)
+!<   in all 64 bits: an icosphere (every vertex fitted, the fallback skipped), the 1 x 1 box (vertices with fewer than
+!<   6 ring vertices take the fallback), a two-row strip (rank-deficient fits: NaN), a tetrahedron (3 ring vertices:
+!<   every vertex takes the fallback, nonzero) and dragon.stl (open: boundary vertices without a fit).
 
 use fossil, only : surface_stl_object, facet_object, rigid_pose_t, pose_from_axis_angle, to_world, to_body, rotate, &
                    STATUS_INVALID_INPUT, STATUS_OK, normal_curvature
 use fossil_shape_operator, only : eig_sym2_oac
-use penf,   only : I4P, R8P
+use fossil_curvature, only : build_jet_curvature
+use fossil_vertex_pool_object, only : vertex_pool_object
+use penf,   only : I4P, I8P, R8P
 use vecfor, only : vector_R8P
 
 implicit none
@@ -36,7 +43,7 @@ real(R8P)                       :: d(NP), pk(2, NP), pd(3, 2, NP), nm(3, NP), pk
 real(R8P)                       :: dir(3, NP), r(3), mx(3), e2(3), ax(3), frame, kn, t(3), c, sn, k1, k2
 real(R8P), allocatable          :: hv(:), kv(:)
 integer(I4P)                    :: i, lev, st, nn
-logical                         :: ok(8)
+logical                         :: ok(9), same(5)
 
 call random_seed(size=nn)
 call random_seed(put=[(11 + i, i = 1, nn)])
@@ -164,10 +171,75 @@ enddo
 call s%query_many(points=q, distances=d, normals=nm, principal_curvatures=pk, principal_directions=pd)
 ok(8) = maxval(abs(pk)) == 0._R8P .and. frame_error(nm, pd) < 1.e-12_R8P
 print '(A,ES9.1,A,L1)', 'flat face max |k| ', maxval(abs(pk)), '  ok ', ok(8)
+call icosphere(2_I4P, 2._R8P, f) ; same(1) = lazy_same(f, 'icosphere')
+call box(1_I4P, f) ; same(2) = lazy_same(f, 'box 1 x 1')
+call strip(f) ; same(3) = lazy_same(f, 'strip')
+allocate(f(4)) ! tetrahedron: 3 ring vertices everywhere, every vertex takes the fallback
+call put(f, 1_I4P, [0._R8P, 0._R8P, 0._R8P], [0._R8P, 1._R8P, 0._R8P], [1._R8P, 0._R8P, 0._R8P])
+call put(f, 2_I4P, [0._R8P, 0._R8P, 0._R8P], [1._R8P, 0._R8P, 0._R8P], [0._R8P, 0._R8P, 1._R8P])
+call put(f, 3_I4P, [0._R8P, 0._R8P, 0._R8P], [0._R8P, 0._R8P, 1._R8P], [0._R8P, 1._R8P, 0._R8P])
+call put(f, 4_I4P, [1._R8P, 0._R8P, 0._R8P], [0._R8P, 1._R8P, 0._R8P], [0._R8P, 0._R8P, 1._R8P])
+same(4) = lazy_same(f, 'tetrahedron')
+call sm%load_from_file(file_name='src/tests/dragon.stl', guess_format=.true.) ! open: boundary fallback vertices
+allocate(f(sm%get_facets_number()))
+do i = 1, size(f)
+   f(i) = sm%facet_at(i)
+enddo
+same(5) = lazy_same(f, 'dragon') ! each call on its own: `.and.` may skip one, leaving f allocated
+ok(9) = all(same)
+print '(A,L1)', 'jet fit without status = with status, bit for bit: ', ok(9)
 print '(A,L1)', 'Are all tests passed? ', all(ok)
 if (.not. all(ok)) error stop 1
 
 contains
+   function lazy_same(fo, label) result(same)
+   !< build_jet_curvature with and without status on the analyzed facets fo: every output equal bit for bit.
+   type(facet_object), allocatable, intent(inout) :: fo(:) !< Facets (taken by adopt_facets).
+   character(*),       intent(in)  :: label !< Label.
+   logical                         :: same  !< Verdict.
+   type(surface_stl_object)        :: sl    !< Surface.
+   type(facet_object), allocatable :: fa(:) !< Analyzed facets.
+   type(vertex_pool_object)        :: pool  !< Pool.
+   real(R8P), allocatable          :: h1(:), k1(:), h2(:), k2(:), p1(:,:), p2(:,:), d1(:,:,:), d2(:,:,:) !< Outputs.
+   integer(I4P)                    :: j, st !< Counter, status.
+
+   call sl%adopt_facets(facets=fo)
+   allocate(fa(sl%get_facets_number()))
+   do j = 1, size(fa)
+      fa(j) = sl%facet_at(j)
+   enddo
+   pool = sl%get_vertex_pool()
+   call build_jet_curvature(facet=fa, pool=pool, H=h1, K=k1, principal=p1, directions=d1)
+   call build_jet_curvature(facet=fa, pool=pool, H=h2, K=k2, status=st, principal=p2, directions=d2)
+   same = bits_equal([h1, k1, reshape(p1, [size(p1)]), reshape(d1, [size(d1)])], &
+                     [h2, k2, reshape(p2, [size(p2)]), reshape(d2, [size(d2)])])
+   print '(A,A,A,I0,A,I0,A,I0,A,ES10.3,A,L1)', '  ', label, ': vertices ', size(h1), ', NaN ', count(h1 /= h1), &
+         ', status ', st, ', max |H| ', maxval(abs(h1), mask=h1 == h1), ', same bits ', same
+   endfunction lazy_same
+
+   pure function bits_equal(a, b) result(same)
+   !< Equal sizes and bit patterns.
+   real(R8P), intent(in) :: a(:), b(:) !< Values.
+   logical               :: same       !< Verdict.
+
+   same = size(a) == size(b)
+   if (same) same = all(transfer(a, 0_I8P, size(a)) == transfer(b, 0_I8P, size(b)))
+   endfunction bits_equal
+
+   subroutine strip(fo)
+   !< Two rows of 8 vertices on z = 0.1 x y (y = 0, 1): every 2-ring on two lines (rank-deficient fits).
+   type(facet_object), allocatable, intent(out) :: fo(:) !< Facets.
+   integer(I4P)                                 :: k, m  !< Counters.
+
+   allocate(fo(14)) ; m = 0
+   do k = 0, 6
+      m = m + 1 ; call put(fo, m, [real(k, R8P), 0._R8P, 0._R8P], [k + 1._R8P, 0._R8P, 0._R8P], &
+                           [k + 1._R8P, 1._R8P, 0.1_R8P * (k + 1)])
+      m = m + 1 ; call put(fo, m, [real(k, R8P), 0._R8P, 0._R8P], [k + 1._R8P, 1._R8P, 0.1_R8P * (k + 1)], &
+                           [real(k, R8P), 1._R8P, 0.1_R8P * k])
+   enddo
+   endsubroutine strip
+
    pure function frame_error(n, dd) result(e)
    !< Largest defect of (d1, d2, n) as a right-handed orthonormal frame.
    real(R8P), intent(in) :: n(:,:), dd(:,:,:) !< Normals [3, m], directions [3, 2, m].

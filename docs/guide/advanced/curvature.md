@@ -236,7 +236,10 @@ parameter coordinates are c₁ = (1, 0)/ℓ, c₂ = (−de, 1 + d²)/(Wℓ), ℓ
 2 × 2 matrix S_ij = −c_iᵀ II c_j (minus: convex positive). Its eigenvalues are those of I⁻¹ II, so k₁ + k₂ = 2H and
 k₁k₂ = K of `jet_curvature` to round-off (6.7·10⁻¹⁶ on an icosphere); its eigenvectors, projected on the plane of the
 pseudo-normal and normalised, are the stored d₁ and d₂ = n × d₁. A vertex without a fit (fewer than 6 ring vertices,
-a flat rank-deficient ring, a failed fit: NaN) takes k = H ± √max(H² − K, 0) and the jet frame as directions.
+a flat rank-deficient ring, a failed fit: NaN) takes k = H ± √max(H² − K, 0) and the jet frame as directions. Its
+cotangent and angle-defect H, K are evaluated at those vertices only, with the bits of the global passes (#126; on
+dragon-fine 2-3 of 12 165 vertices need them); `jet_curvature`, which reports their degenerate-triangle status, still
+runs the passes.
 
 **At the foot.** The vertex tensors S_v = k₁ d₁d₁ᵀ + k₂ d₂d₂ᵀ of the closest facet are interpolated with the foot's
 barycentric weights (the rule of `curvatures=`: clamped to the triangle, along the longest edge on a near-collinear

@@ -385,7 +385,7 @@ contains
    real(R8P), allocatable,   intent(out), optional :: principal(:,:)    !< Principal curvatures k1 >= k2 [2, nv].
    real(R8P), allocatable,   intent(out), optional :: directions(:,:,:) !< Principal directions d1, d2 [3, 2, nv].
    integer(I4P), parameter       :: MAXN = 256_I4P              !< Neighbour cap per vertex (2-ring).
-   real(R8P),    allocatable     :: hc(:), kc(:)                !< Fallback curvatures.
+   real(R8P),    allocatable     :: hc(:), kc(:)                !< Fallback curvatures (with status).
    real(R8P),    allocatable     :: xyz(:,:), pn(:,:)           !< Coordinates, pseudo-normals.
    logical,      allocatable     :: pn_set(:)                   !< Pseudo-normal captured.
    integer(I4P), allocatable     :: deg(:), off(:), adj(:), stamp(:) !< One-ring CSR, dedup stamps.
@@ -401,6 +401,8 @@ contains
    logical                       :: failed                      !< Some vertex fit failed.
    logical                       :: want_sd                     !< Shape operator requested.
    logical,      allocatable     :: fitted(:)                   !< Vertex shape operator from its fit.
+   logical,      allocatable     :: need(:)                     !< Vertex keeps the fallback (no fit, not NaN or flat).
+   logical                       :: lazy                        !< Fallback computed only where needed.
 
    if (present(status)) status = CURV_STATUS_OK
    nf = size(facet, kind=I4P)
@@ -412,12 +414,22 @@ contains
       if (present(status)) status = CURV_STATUS_BAD_INPUT
       return
    endif
-   call build_mean_curvature(facet=facet, pool=pool, H=hc, status=st)
-   call build_gaussian_curvature(facet=facet, pool=pool, K=kc)
-   if (present(status)) status = st
+   ! the cotangent / angle-defect values are the fallback of the vertices without a fit; without `status` (whose
+   ! CURV_STATUS_DEGENERATE_TRIANGLE comes from them) they are computed only if some vertex needs them (#126 step 1.3)
+   lazy = .not. present(status)
+   if (.not. lazy) then
+      call build_mean_curvature(facet=facet, pool=pool, H=hc, status=st)
+      call build_gaussian_curvature(facet=facet, pool=pool, K=kc)
+      status = st
+   endif
    nv = pool%vertex_count()
-   allocate(H(nv), K(nv), xyz(3, nv), pn(3, nv), pn_set(nv), deg(nv), off(nv + 1), stamp(nv), fill(nv))
-   H = hc ; K = kc
+   allocate(H(nv), K(nv), xyz(3, nv), pn(3, nv), pn_set(nv), deg(nv), off(nv + 1), stamp(nv), fill(nv), need(nv))
+   if (lazy) then
+      H = 0._R8P ; K = 0._R8P
+   else
+      H = hc ; K = kc
+   endif
+   need = .true.
    if (want_sd) then
       deallocate(principal, directions) ; allocate(principal(2, nv), directions(3, 2, nv), fitted(nv))
       principal = 0._R8P ; directions = 0._R8P ; fitted = .false.
@@ -491,7 +503,7 @@ contains
       if (nd_at /= nr) call distinct_ring(xyz=xyz, centre=i, ring=ring(1:nr), keep=keep, nd=nd)
       if (nd < nr) then ! merged: the fit runs on the distinct points
          if (nd < 6_I4P) then
-            H(i) = ieee_value(1._R8P, ieee_quiet_nan) ; K(i) = H(i) ; failed = .true.
+            H(i) = ieee_value(1._R8P, ieee_quiet_nan) ; K(i) = H(i) ; failed = .true. ; need(i) = .false.
             cycle
          endif
          ring(1:nd) = ring(keep(1:nd)) ; nr = nd
@@ -529,6 +541,7 @@ contains
          else ! every height exactly 0: flat
             H(i) = 0._R8P ; K(i) = 0._R8P
          endif
+         need(i) = .false.
          cycle
       endif
       ! graph z = f(x, y) at the origin: f_x = d, f_y = e, f_xx = 2a, f_xy = b, f_yy = 2c
@@ -540,11 +553,17 @@ contains
       ! z points along the outward normal: a convex surface bends away from it (hh < 0), so H = -hh
       H(i) = -hh / hs
       K(i) = kk / (hs * hs)
+      need(i) = .false.
       if (want_sd) then
          call jet_shape_operator(coef(1:5), hs, t1, t2, nn, principal(:, i), directions(:, :, i))
          fitted(i) = .true.
       endif
    enddo
+   if (lazy) then ! the vertices keeping the fallback: the global passes' values, evaluated at those vertices only
+      do i = 1_I4P, nv
+         if (need(i)) call fallback_at_vertex(facet=facet, pool=pool, vid=i, H=H(i), K=K(i))
+      enddo
+   endif
    if (want_sd) then ! the vertices without a fit: k from H and K, the jet frame as directions
       do i = 1_I4P, nv
          if (fitted(i)) cycle
@@ -733,6 +752,81 @@ contains
    enddo
    ok = .true.
    endsubroutine householder_lsq
+
+   subroutine fallback_at_vertex(facet, pool, vid, H, K)
+   !< The values of `build_mean_curvature` and `build_gaussian_curvature` at one pool vertex, bit for bit (#126 step
+   !< 1.3): those passes scatter per facet in increasing facet index, and the pool lists the vertex's (facet, corner)
+   !< pairs in that order, so the same terms are added in the same order. A degenerate facet (twice the area below
+   !< DEGENERATE_AREA_TOL) is skipped, as there; the pseudo-normal is the first remaining facet's corner's.
+   type(facet_object),       intent(in)  :: facet(:) !< Facets.
+   type(vertex_pool_object), intent(in)  :: pool     !< Vertex pool.
+   integer(I4P),             intent(in)  :: vid      !< Pool vertex.
+   real(R8P),                intent(out) :: H, K     !< Cotangent mean and angle-defect Gaussian curvature.
+   type(vector_R8P)                      :: p1, p2, p3, e12, e23, e31, cross_full, lv, hn, n_proxy !< Work.
+   real(R8P)                             :: area_2x, area_tri, cot1, cot2, cot3, ang, angle_sum, area_third, mag !< Work.
+   integer(I4P)                          :: k_, kn, f, c, v1, v2, v3, e1 !< Counters.
+   logical                               :: on_boundary, pnormal_set !< Flags.
+
+   H = 0._R8P ; K = 0._R8P
+   lv = vector_R8P(0._R8P, 0._R8P, 0._R8P) ; n_proxy = vector_R8P(0._R8P, 0._R8P, 0._R8P)
+   angle_sum = 0._R8P ; area_third = 0._R8P ; on_boundary = .false. ; pnormal_set = .false.
+   kn = pool%facets_at_count(vid)
+   do k_ = 1_I4P, kn
+      call pool%facets_at(vid, k_, f, c)
+      v1 = pool%facet_vid(facet_id=f, local_v=1_I4P)
+      v2 = pool%facet_vid(facet_id=f, local_v=2_I4P)
+      v3 = pool%facet_vid(facet_id=f, local_v=3_I4P)
+      if (v1 == 0_I4P .or. v2 == 0_I4P .or. v3 == 0_I4P) cycle
+      p1 = pool%coord(vid=v1)
+      p2 = pool%coord(vid=v2)
+      p3 = pool%coord(vid=v3)
+      e12 = p2 - p1
+      e23 = p3 - p2
+      e31 = p1 - p3
+      cross_full = e12%crossproduct(rhs=e23)
+      area_2x = sqrt(cross_full%dotproduct(rhs=cross_full))
+      if (area_2x < DEGENERATE_AREA_TOL) cycle
+      area_tri = 0.5_R8P * area_2x
+      cot1 = (-(e31%dotproduct(rhs=e12))) / area_2x
+      cot2 = (-(e12%dotproduct(rhs=e23))) / area_2x
+      cot3 = (-(e23%dotproduct(rhs=e31))) / area_2x
+      select case (c)
+      case (1_I4P)
+         lv = lv + (0.5_R8P * cot3) * (p2 - p1) + (0.5_R8P * cot2) * (p3 - p1)
+         ang = angle_at(u=e12, v=-1._R8P * e31)
+      case (2_I4P)
+         lv = lv + (0.5_R8P * cot3) * (p1 - p2) + (0.5_R8P * cot1) * (p3 - p2)
+         ang = angle_at(u=-1._R8P*e12, v=e23)
+      case default
+         lv = lv + (0.5_R8P * cot2) * (p1 - p3) + (0.5_R8P * cot1) * (p2 - p3)
+         ang = angle_at(u=-1._R8P*e23, v=e31)
+      endselect
+      angle_sum = angle_sum + ang
+      area_third = area_third + area_tri / 3._R8P
+      do e1 = 1_I4P, 3_I4P ! a disconnected edge of this facet touching the vertex
+         if (facet(f)%fcon_edge(e1) /= 0_I4P) cycle
+         if (c == e1 .or. c == mod(e1, 3_I4P) + 1_I4P) on_boundary = .true.
+      enddo
+      if (.not. pnormal_set) then
+         n_proxy = facet(f)%vertex_pnormal(c)
+         pnormal_set = .true.
+      endif
+   enddo
+   if (area_third <= 0._R8P) return
+   if (on_boundary) then
+      K = (PI - angle_sum) / area_third
+   else
+      K = (2._R8P * PI - angle_sum) / area_third
+   endif
+   hn = (0.5_R8P / area_third) * lv
+   mag = sqrt(hn%dotproduct(rhs=hn))
+   if (mag <= 0._R8P) return
+   if (hn%dotproduct(rhs=n_proxy) <= 0._R8P) then
+      H = mag
+   else
+      H = -mag
+   endif
+   endsubroutine fallback_at_vertex
 
    pure function angle_at(u, v) result(theta)
    !< Angle between vectors u and v via atan2(|u x v|, u . v). Well-
