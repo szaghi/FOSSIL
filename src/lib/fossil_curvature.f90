@@ -423,7 +423,7 @@ contains
       status = st
    endif
    nv = pool%vertex_count()
-   allocate(H(nv), K(nv), xyz(3, nv), pn(3, nv), pn_set(nv), deg(nv), off(nv + 1), stamp(nv), fill(nv), need(nv))
+   allocate(H(nv), K(nv), xyz(3, nv), pn(3, nv), pn_set(nv), deg(nv), off(nv + 1), fill(nv), need(nv))
    if (lazy) then
       H = 0._R8P ; K = 0._R8P
    else
@@ -467,8 +467,14 @@ contains
          fill(v(l)) = fill(v(l)) + 2_I4P
       enddo
    enddo
-   stamp = 0_I4P
    failed = .false.
+   ! vertices are independent (each writes its own outputs; the dedup stamps are per thread): the same bits for any
+   ! number of threads (#126 step 1.4)
+   !$omp parallel default(shared) private(i, nn, hs, nr, ii, j, ring, lo, hi, nd_at, layer, nd, keep, m, jj, t1, t2, &
+   !$omp&                                 np, q, x, y, z, a, rhs, coef, ok, w2, eg, kk, hh, stamp) reduction(.or.:failed)
+   allocate(stamp(nv))
+   stamp = 0_I4P
+   !$omp do schedule(dynamic, 64)
    do i = 1_I4P, nv
       if (.not. pn_set(i)) cycle
       nn = pn(:, i) ; hs = norm2(nn)
@@ -559,6 +565,9 @@ contains
          fitted(i) = .true.
       endif
    enddo
+   !$omp end do
+   deallocate(stamp)
+   !$omp end parallel
    if (lazy) then ! the vertices keeping the fallback: the global passes' values, evaluated at those vertices only
       do i = 1_I4P, nv
          if (need(i)) call fallback_at_vertex(facet=facet, pool=pool, vid=i, H=H(i), K=K(i))

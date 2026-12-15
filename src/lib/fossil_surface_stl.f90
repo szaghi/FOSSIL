@@ -8153,6 +8153,8 @@ contains
    nf = size(facet, kind=I4P)
    nv = pool%vertex_count()
    allocate(vpn(max(nv, 0_I4P)))
+   ! one vertex or one facet per iteration, no shared accumulator: the same bits for any number of threads (#126 1.4)
+   !$omp parallel do default(shared) private(vid, kn, k, f_n, v_n, ang) schedule(static)
    do vid = 1_I4P, nv
       vpn(vid) = vector_R8P(0._R8P, 0._R8P, 0._R8P)
       kn = pool%facets_at_count(vid)
@@ -8164,6 +8166,8 @@ contains
       enddo
       call vpn(vid)%normalize()
    enddo
+   !$omp end parallel do
+   !$omp parallel do default(shared) private(f, e, v) schedule(static)
    do f = 1_I4P, nf
       if (any(facet(f)%vertex_id < 1_I4P) .or. any(facet(f)%vertex_id > nv)) then
          call pseudo_normals_fallback(f)
@@ -8181,6 +8185,7 @@ contains
          facet(f)%vertex_pnormal(v) = vpn(facet(f)%vertex_id(v))
       enddo
    enddo
+   !$omp end parallel do
    contains
       subroutine pseudo_normals_fallback(ff)
       !< The per-facet routine on a copy (the array is its read-only argument).

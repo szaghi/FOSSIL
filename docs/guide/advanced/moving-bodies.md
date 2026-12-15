@@ -601,7 +601,9 @@ call body%update_vertices(positions, status=status)
 - **Cost.** One `update_vertices` takes 0.032 s on the bunny (69 451 facets) and 0.0078 s on dragon-fine (24 318),
   8-11 times less than building the same facets from scratch (`adopt_facets`, which analyzes). Most of it was the
   vertex pseudo-normals: each vertex's angle-weighted sum is now computed once and copied to its corners (it was
-  recomputed by every facet around the vertex, 6 times on a closed mesh), with the same bits.
+  recomputed by every facet around the vertex, 6 times on a closed mesh), with the same bits. In an OpenMP build the
+  per-vertex passes (the pseudo-normals and the shape operator's fits) run on threads, with the same bits for any
+  thread count: on dragon-fine with the shape operator 0.034 s on one thread, 0.013 s on four.
 - **Refusals.** A wrong shape of `positions` or a non-finite coordinate returns `STATUS_INVALID_INPUT` and leaves the
   surface unchanged. A device copy (`enter_device`) is refreshed.
 
