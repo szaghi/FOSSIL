@@ -481,7 +481,8 @@ The cloud of a least-squares closure is the set of fluid nodes within a radius o
 can see. `segments_visible` tests every pair in one call, with the rule of the probes (crossings within a tolerance
 of the start point are ignored, so a foot on the wall sees past its own facets), and the same call with
 `device=.true.` after `enter_device` returns the same bits. This page is built without OpenACC, so the device call
-runs on the host here. See [IB queries](/guide/advanced/ib-queries#segment-visibility).
+runs on the host here. A curve has the same call, `curve%segments_visible`, with optional `segments` / `vertices`
+naming the foot's segment or vertex. See [IB queries](/guide/advanced/ib-queries#segment-visibility).
 
 ### Find the ghost points of a finite-difference stencil
 

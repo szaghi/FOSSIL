@@ -198,6 +198,7 @@ type :: curve_object
       procedure, pass(self) :: path_visible         !< The visibility kernel of the probes on the host (#109 WP2).
       procedure, pass(self) :: curvature_present    !< The foot curvature kernel on present arrays (#109).
       procedure, pass(self) :: segments_blocked_present !< Segments meeting the curve, on present arrays (#109 WP3).
+      procedure, pass(self) :: segments_visible     !< Visibility of arbitrary segments, host or device (#127).
       procedure, pass(self) :: box_thin_many => curve_box_thin_many !< Boxes meeting a thin segment (issue #62).
       procedure, pass(self) :: box_thin_many_device => curve_box_thin_many_device !< box_thin_many on the device (#62).
       procedure, pass(self) :: nesting_depth        !< Nesting depth of a loop (exact).
@@ -2595,6 +2596,102 @@ contains
       enddo
    enddo
    endsubroutine probes_present_core
+
+   subroutine segments_visible(self, a, b, visible, status, segments, vertices, pose, device)
+   !< Visibility of arbitrary segments (issue #127, the 2-D twin of `surface%segments_visible`): visible(i) is true when
+   !< the closed segment from a(:, i) to b(:, i) shares no point with a segment of the curve, the kernel of the probes
+   !< (`curve_segment_blocked_oac`, exact). A start point on the curve must name its segment (`segments(i)`, the
+   !< segment's start vertex) or vertex (`vertices(i)`, both segments at it excluded), as the probes' foot does: those
+   !< segments are skipped; 0 or absent: none skipped (a segment touching the curve at either end is blocked).
+   !< `pose=`: a and b are world points mapped to the curve's frame (R^T (x - t), the arithmetic of `to_body`).
+   !< `device=.true.`: the curve must be mapped (`enter_device`); a, b, the exclusions are read where mapped, else copied
+   !< in, visible written where mapped, else copied out; the bits of the host path. One curve per call.
+   !< STATUS_INVALID_INPUT, visible left .false.: no segments, a or b not [2, n], visible, segments or vertices not [n],
+   !< an index outside 0..nv, a non-finite coordinate, or `device` on an unmapped curve (with a stderr line).
+   class(curve_object),   intent(in), target    :: self         !< Curve (target: device aliases).
+   real(R8P),             intent(in)            :: a(:,:)       !< Start points [2, n] (world frame with pose).
+   real(R8P),             intent(in)            :: b(:,:)       !< End points [2, n].
+   logical,               intent(out)           :: visible(:)   !< The segment meets no curve segment [n].
+   integer(I4P),          intent(out), optional :: status       !< STATUS_OK or STATUS_INVALID_INPUT.
+   integer(I4P),          intent(in),  optional :: segments(:)  !< Segment containing a(:, i), 0 none [n].
+   integer(I4P),          intent(in),  optional :: vertices(:)  !< Vertex at a(:, i), 0 none [n].
+   type(rigid_pose_2d_t), intent(in),  optional :: pose         !< Pose of the curve.
+   logical,               intent(in),  optional :: device       !< On the device.
+   integer(I4P), allocatable                    :: sg(:), vx(:) !< Exclusions.
+   real(R8P)                                    :: r(2, 2), t(2) !< Pose.
+   integer(I4P)                                 :: n            !< Segments.
+   logical                                      :: dev, posed   !< Flags.
+
+   if (present(status)) status = STATUS_INVALID_INPUT
+   visible = .false.
+   dev = .false. ; if (present(device)) dev = device
+   posed = present(pose)
+   n = size(a, 2, kind=I4P)
+   if (self%nv <= 0_I4P) return
+   if (size(a, 1) /= 2 .or. size(b, 1) /= 2 .or. size(b, 2) /= n .or. size(visible) /= n) return
+   if (.not. all(ieee_is_finite(a)) .or. .not. all(ieee_is_finite(b))) return
+   allocate(sg(n), vx(n)) ; sg = 0_I4P ; vx = 0_I4P
+   if (present(segments)) then
+      if (size(segments) /= n) return
+      if (any(segments < 0_I4P .or. segments > self%nv)) return
+      sg = segments
+   endif
+   if (present(vertices)) then
+      if (size(vertices) /= n) return
+      if (any(vertices < 0_I4P .or. vertices > self%nv)) return
+      vx = vertices
+   endif
+   if (dev .and. .not. self%is_on_device) then
+      write(stderr, '(A)') 'fossil_curve_object%segments_visible: device path refused -- call enter_device first.'
+      return
+   endif
+   r = reshape([1._R8P, 0._R8P, 0._R8P, 1._R8P], [2, 2]) ; t = 0._R8P
+   if (posed) then
+      r = pose%r ; t = pose%t
+   endif
+   if (n > 0_I4P) call segments_visible_core(n, self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, &
+                                             self%bvh%left, self%bvh%right, self%bvh%first, self%bvh%last, &
+                                             self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, self%bvh%seg_id, &
+                                             self%next, self%u, self%v, a, b, sg, vx, posed, r, t, dev, visible)
+   if (present(status)) status = STATUS_OK
+   endsubroutine segments_visible
+
+   subroutine segments_visible_core(n, lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, d_v, seg_id, &
+                                    next, u, v, a, b, sg, vx, posed, r, t, dev, visible)
+   !< The loop of `segments_visible` on the curve's member arrays as dummies (see `query_present_core`): inputs copied
+   !< in unless mapped, results copied out unless mapped; one `if(dev)` loop over the kernel of the probes.
+   integer(I4P), intent(in)    :: n                                   !< Segments.
+   real(R8P),    intent(in)    :: lo_u(:), lo_v(:), hi_u(:), hi_v(:)  !< Node boxes.
+   integer(I4P), intent(in)    :: left(:), right(:), first(:), last(:) !< Children, leaf ranges.
+   real(R8P),    intent(in)    :: a_u(:), a_v(:), d_u(:), d_v(:)      !< Segment payload.
+   integer(I4P), intent(in)    :: seg_id(:), next(:)                  !< Payload segments, next.
+   real(R8P),    intent(in)    :: u(:), v(:)                          !< Vertices.
+   real(R8P),    intent(in)    :: a(2, n), b(2, n)                    !< Segments.
+   integer(I4P), intent(in)    :: sg(n), vx(n)                        !< Exclusions.
+   logical,      intent(in)    :: posed, dev                          !< Flags.
+   real(R8P),    intent(in)    :: r(2, 2), t(2)                       !< Pose.
+   logical,      intent(inout) :: visible(n)                          !< Result.
+   real(R8P)                   :: rr(2, 2), tt(2), au, av, bu, bv, du, dv !< Work.
+   integer(I4P)                :: i                                   !< Counter.
+
+   rr = r ; tt = t
+   !$acc data copyin(a, b, sg, vx) copyout(visible) if(dev)
+   !$acc parallel loop gang vector default(present) present(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, &
+   !$acc&  d_u, d_v, seg_id, next, u, v, a, b, sg, vx, visible) copyin(rr, tt) private(au, av, bu, bv, du, dv) if(dev)
+   do i = 1_I4P, n
+      if (posed) then ! R^T (x - t), the operations of to_body
+         du = a(1, i) - tt(1) ; dv = a(2, i) - tt(2)
+         au = rr(1, 1) * du + rr(2, 1) * dv ; av = rr(1, 2) * du + rr(2, 2) * dv
+         du = b(1, i) - tt(1) ; dv = b(2, i) - tt(2)
+         bu = rr(1, 1) * du + rr(2, 1) * dv ; bv = rr(1, 2) * du + rr(2, 2) * dv
+      else
+         au = a(1, i) ; av = a(2, i) ; bu = b(1, i) ; bv = b(2, i)
+      endif
+      visible(i) = .not. curve_segment_blocked_oac(lo_u, lo_v, hi_u, hi_v, left, right, first, last, a_u, a_v, d_u, &
+                                                   d_v, seg_id, next, u, v, au, av, bu, bv, sg(i), vx(i))
+   enddo
+   !$acc end data
+   endsubroutine segments_visible_core
 
    subroutine segments_blocked_present(self, n, au, av, bu, bv, act, blocked, dev)
    !< The visibility kernel of the probes against a curve other than the foot's (#109 WP3 step 01, several bodies): for

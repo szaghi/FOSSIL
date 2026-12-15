@@ -24,7 +24,8 @@ program fossil_test_curve_bench
 !< integration of issue #104, its map passes on the device, outflows compared too) too, and `cut links 2-D device
 !< vs serial mismatches` (issue #100 step 5: `cut_links_2d_device` against `cut_links_2d`), and `piece map 2-D device vs
 !< serial mismatches` (issue #105 step 2: the map of `swept_cells_2d_device(map=)` against `swept_cells_2d(map=)`; the
-!< exact rotation's map from the local integration since issue #104), and `probe device vs serial mismatches` (WP1
+!< exact rotation's map from the local integration since issue #104), `segments visible device vs serial mismatches`
+!< (#127), and `probe device vs serial mismatches` (WP1
 !< step 01: `probe_many_device` / `image_points_device` against the host, three lengths per point, posed too), and
 !< `curvature device vs serial mismatches` (WP1 step 03: `principal_curvatures=` / `principal_directions=` of
 !< `query_many_device` against `query_many`, posed too), and `closure device vs serial mismatches` (WP1 step 04: the
@@ -197,6 +198,7 @@ contains
       call box(cur, p, (hi - lo) / real(max(n, 1), R8P), ALGO(a), NAME(a))
       call posed(cur, p, ALGO(a), NAME(a))
       if (a == 1) call probe(cur, p(:, 1::3), maxval(hi - lo) / real(max(n, 1), R8P)) ! every third point: the test budget
+      if (a == 1) call segvis(cur, p(:, 1::3))
       if (a == 1) call curvature(cur, p)
       if (a == 1) call closure(cur, lo, hi)
       if (a == 1) call closure_bodies(cur, lo, hi)
@@ -250,6 +252,45 @@ contains
    print '(A,I0,A,I0,A)', '   probe device vs serial mismatches: ', bad, '  (', count(.not. v1), ' blocked)'
    ok = ok .and. bad == 0
    endsubroutine probe
+
+   subroutine segvis(cur, p)
+   !< segments_visible(device=.true.) vs the host (#127): segments from every point to the far corner of its bounding
+   !< box and to its mirror point through the centre, unposed and placed with the curve's pose; visibility equal.
+   type(curve_object), intent(inout) :: cur    !< Curve (on device).
+   real(R8P),          intent(in)    :: p(:,:) !< Points [2, n].
+   type(rigid_pose_2d_t)  :: pose        !< Pose.
+   real(R8P), allocatable :: a(:,:), b(:,:), aw(:,:), bw(:,:) !< Segments, in the world frame.
+   logical,   allocatable :: v1(:), v2(:)   !< Visibility.
+   real(R8P)              :: c(2), e(2)     !< Centre, corner.
+   integer(I4P)           :: nq, m, k, bad, st1, st2, nb(2) !< Work.
+
+   pose = pose_2d(0.9_R8P, [5._R8P, -2._R8P])
+   nq = size(p, 2)
+   c = 0.5_R8P * (minval(p, 2) + maxval(p, 2)) ; e = maxval(p, 2)
+   allocate(a(2, 2 * nq), b(2, 2 * nq), aw(2, 2 * nq), bw(2, 2 * nq), v1(2 * nq), v2(2 * nq))
+   do m = 1, nq
+      a(:, m) = p(:, m) ; b(:, m) = e
+      a(:, nq + m) = p(:, m) ; b(:, nq + m) = 2._R8P * c - p(:, m)
+   enddo
+   do m = 1, 2 * nq ! the same segments placed with the curve
+      aw(:, m) = to_world(pose, a(:, m)) ; bw(:, m) = to_world(pose, b(:, m))
+   enddo
+   bad = 0
+   do k = 1, 2
+      if (k == 1) then
+         call cur%segments_visible(a, b, v1, status=st1)
+         call cur%segments_visible(a, b, v2, status=st2, device=.true.)
+      else
+         call cur%segments_visible(aw, bw, v1, status=st1, pose=pose)
+         call cur%segments_visible(aw, bw, v2, status=st2, pose=pose, device=.true.)
+      endif
+      bad = bad + count(v1 .neqv. v2) + merge(0, 1, st1 == 0 .and. st2 == 0)
+      nb(k) = count(.not. v1)
+   enddo
+   print '(A,I0,A,I0,A,I0,A)', '   segments visible device vs serial mismatches: ', bad, '  (', nb(1), ' blocked, posed ', &
+         nb(2), ')'
+   ok = ok .and. bad == 0
+   endsubroutine segvis
 
    subroutine curvature(cur, p)
    !< query_many_device vs query_many (WP1 step 03): principal_curvatures and principal_directions (the tangent) at the

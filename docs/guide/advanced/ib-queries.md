@@ -314,10 +314,20 @@ call surface%segments_visible(a, b, visible [, status, tolerance, pose, device])
   where the caller has mapped them, else copied in, and `visible` is written where mapped, else copied out. The bits
   are the host's.
 - **Several bodies.** One surface per call; combine the results with `.and.`, each body with its own pose.
+- **Curves.** `curve%segments_visible(a, b, visible [, status, segments, vertices, pose, device])` with `a(2, n)`,
+  `b(2, n)` runs the exact 2-D kernel of the probes: the closed segment must share no point with a curve segment. A
+  start point on the curve names its segment (`segments`, the segment's start vertex) or vertex (`vertices`, both
+  segments at it), which are skipped, as the probes skip the foot's; without them a segment touching the curve at
+  either end is blocked. It agrees with brute force over every segment on 8 000 random segments and with
+  `probe_many` on its probes.
 
 ![two unit cubes 0.2 apart, seen from the side of the gap: a foot point on the face x = 1 of the first cube and the fluid nodes of a grid of spacing 0.1 within 5h of it, each joined to the foot point; teal where the segment crosses no facet, ember where it passes through one of the cubes](../../examples/images/ref-ib-queries-segments.svg){.fossil-figure}
 
 <<< @/examples/output/figref-ib-queries-segments.ansi{ansi}
+
+![the left end of the ellipse and the island beside it over a grid of spacing 0.05, seen from above: a foot point at the ellipse's left vertex and the fluid nodes within 5h of it, each joined to the foot point; teal where the segment meets no curve segment, ember where it crosses the island or cuts back through the ellipse](../../examples/images/ref-ib-queries-segments-2d.svg){.fossil-figure}
+
+<<< @/examples/output/figref-ib-queries-segments-2d.ansi{ansi}
 
 ## Placement rules from the literature
 
