@@ -284,6 +284,7 @@ type :: surface_stl_object
       procedure, pass(self) :: probe_many_device_one           !< probe_many_device, one length per point.
       procedure, pass(self) :: probe_many_device_multi         !< probe_many_device, m lengths per point.
       procedure, pass(self) :: image_points_device             !< image_points on the device (WP1 step 01).
+      procedure, pass(self) :: segments_visible                !< Visibility of arbitrary segments, host or device (#127).
       procedure, pass(self) :: box_classify_many               !< Classify boxes: cut, near, inside, outside (issue #38).
       procedure, pass(self) :: box_intersects_surface          !< True if a box meets the surface (issue #38).
       procedure, pass(self) :: box_classify_many_device        !< box_classify_many on the device (issue #38).
@@ -3450,6 +3451,115 @@ contains
       endif
    enddo
    endsubroutine brute_force_with_region
+
+   subroutine segments_visible(self, a, b, visible, status, tolerance, pose, device)
+   !< Visibility of arbitrary segments (issue #127): visible(i) is true when the open segment from a(:, i) to b(:, i)
+   !< crosses no facet at tol < t <= |b - a| (t the distance from a along the segment), the rule of `probe_many`: a foot
+   !< point on the wall sees past the facets containing it, and a segment ending exactly on a facet is blocked. tol =
+   !< `tolerance`, default 1e-9 of the box diagonal (0 allowed); a segment not longer than tol is visible.
+   !< On a SAH BVH the any-hit kernel `bvh_segment_blocked_oac` (shared with the probes, host and device); on an octree
+   !< the ray query of the probes (`segment_clear`, host only). `pose=`: a and b are world points mapped to the body
+   !< frame first (R^T (x - t), the arithmetic of `to_body`), the surface staying where it is. `device=.true.`: the
+   !< surface must be mapped (`enter_device`) and carry its SAH BVH; a and b are read where mapped, else copied in,
+   !< visible written where mapped, else copied out; the bits of the host path. One surface per call: combine several
+   !< bodies with `.and.`.
+   !< STATUS_INVALID_INPUT, visible left .false.: no facets, a or b not [3, n], visible not [n], a non-finite coordinate,
+   !< a negative tolerance, or `device` on an unmapped surface or an octree (with a stderr line).
+   class(surface_stl_object), intent(in), target     :: self          !< Surface (target: device aliases).
+   real(R8P),                 intent(in)             :: a(:,:)        !< Start points [3, n] (world frame with pose).
+   real(R8P),                 intent(in)             :: b(:,:)        !< End points [3, n].
+   logical,                   intent(out)            :: visible(:)    !< The segment crosses no facet [n].
+   integer(I4P),              intent(out), optional  :: status        !< STATUS_OK or STATUS_INVALID_INPUT.
+   real(R8P),                 intent(in),  optional  :: tolerance     !< Crossings with t <= tolerance ignored.
+   type(rigid_pose_t),        intent(in),  optional  :: pose          !< Pose of the body.
+   logical,                   intent(in),  optional  :: device        !< On the device.
+   real(R8P)                                         :: tol, r(3, 3), t(3) !< Tolerance, pose.
+   integer(I4P)                                      :: n             !< Segments.
+   logical                                           :: dev, posed, bvh !< Flags.
+
+   if (present(status)) status = STATUS_INVALID_INPUT
+   visible = .false.
+   dev = .false. ; if (present(device)) dev = device
+   posed = present(pose)
+   n = size(a, 2, kind=I4P)
+   if (self%facets_number <= 0_I4P) return
+   if (size(a, 1) /= 3 .or. size(b, 1) /= 3 .or. size(b, 2) /= n .or. size(visible) /= n) return
+   if (.not. all(ieee_is_finite(a)) .or. .not. all(ieee_is_finite(b))) return
+   tol = 1.e-9_R8P * vnorm(self%bmax - self%bmin)
+   if (present(tolerance)) tol = tolerance
+   if (.not. ieee_is_finite(tol) .or. tol < 0._R8P) return
+   bvh = visibility_kernel_ok(self)
+   if (dev .and. (.not. bvh .or. .not. self%is_on_device)) then
+      write(stderr, '(A)') 'fossil_surface_stl_object%segments_visible: device path refused -- needs enter_device and '// &
+                           'a SAH BVH.'
+      return
+   endif
+   r = 0._R8P ; t = 0._R8P
+   if (posed) then
+      r = pose%r ; t = pose%t
+   endif
+   if (n > 0_I4P) call segments_visible_run(self, n, a, b, tol, posed, r, t, bvh, dev, visible)
+   if (present(status)) status = STATUS_OK
+   endsubroutine segments_visible
+
+   subroutine segments_visible_run(self, n, a, b, tol, posed, r, t, bvh, dev, visible)
+   !< The loop of `segments_visible` on explicit-shape arrays: on a SAH BVH one `if(dev)` loop over the shared kernel
+   !< (inputs copied in unless mapped, outputs copied out unless mapped); on an octree the host ray query.
+   type(surface_stl_object), intent(in), target :: self           !< Surface.
+   integer(I4P),             intent(in)         :: n              !< Segments.
+   real(R8P),                intent(in)         :: a(3, n), b(3, n) !< Segments.
+   real(R8P),                intent(in)         :: tol            !< Tolerance.
+   logical,                  intent(in)         :: posed, bvh, dev !< Flags.
+   real(R8P),                intent(in)         :: r(3, 3), t(3)  !< Pose.
+   logical,                  intent(inout)      :: visible(n)     !< Result.
+   type(aabb_node_object),       pointer :: node_p(:)             !< Alias of self%aabb%node.
+   type(facet_distance_payload), pointer :: payload_p(:)          !< Alias of self%aabb%payload.
+   real(R8P),                    pointer :: tv_p(:,:)             !< Alias of self%tri_vertices.
+   real(R8P)    :: rr(3, 3), tt(3), ax, ay, az, bx, by, bz, dx, dy, dz !< Work.
+   integer(I4P) :: i                                              !< Counter.
+
+   rr = r ; tt = t
+   if (bvh) then
+      node_p => self%aabb%node ; payload_p => self%aabb%payload ; tv_p => self%tri_vertices
+      !$acc data copyin(a, b) copyout(visible) if(dev)
+      !$acc parallel loop gang vector default(present) present(node_p, payload_p, tv_p, a, b, visible) copyin(rr, tt) &
+      !$acc&  private(ax, ay, az, bx, by, bz, dx, dy, dz) if(dev)
+      do i = 1_I4P, n
+         if (posed) then ! R^T (x - t), the operations of to_body
+            dx = a(1, i) - tt(1) ; dy = a(2, i) - tt(2) ; dz = a(3, i) - tt(3)
+            ax = rr(1, 1) * dx + rr(2, 1) * dy + rr(3, 1) * dz
+            ay = rr(1, 2) * dx + rr(2, 2) * dy + rr(3, 2) * dz
+            az = rr(1, 3) * dx + rr(2, 3) * dy + rr(3, 3) * dz
+            dx = b(1, i) - tt(1) ; dy = b(2, i) - tt(2) ; dz = b(3, i) - tt(3)
+            bx = rr(1, 1) * dx + rr(2, 1) * dy + rr(3, 1) * dz
+            by = rr(1, 2) * dx + rr(2, 2) * dy + rr(3, 2) * dz
+            bz = rr(1, 3) * dx + rr(2, 3) * dy + rr(3, 3) * dz
+         else
+            ax = a(1, i) ; ay = a(2, i) ; az = a(3, i)
+            bx = b(1, i) ; by = b(2, i) ; bz = b(3, i)
+         endif
+         visible(i) = .not. bvh_segment_blocked_oac(node_p, payload_p, tv_p, ax, ay, az, bx, by, bz, tol)
+      enddo
+      !$acc end data
+   else
+      do i = 1_I4P, n
+         if (posed) then
+            dx = a(1, i) - tt(1) ; dy = a(2, i) - tt(2) ; dz = a(3, i) - tt(3)
+            ax = rr(1, 1) * dx + rr(2, 1) * dy + rr(3, 1) * dz
+            ay = rr(1, 2) * dx + rr(2, 2) * dy + rr(3, 2) * dz
+            az = rr(1, 3) * dx + rr(2, 3) * dy + rr(3, 3) * dz
+            dx = b(1, i) - tt(1) ; dy = b(2, i) - tt(2) ; dz = b(3, i) - tt(3)
+            bx = rr(1, 1) * dx + rr(2, 1) * dy + rr(3, 1) * dz
+            by = rr(1, 2) * dx + rr(2, 2) * dy + rr(3, 2) * dz
+            bz = rr(1, 3) * dx + rr(2, 3) * dy + rr(3, 3) * dz
+         else
+            ax = a(1, i) ; ay = a(2, i) ; az = a(3, i)
+            bx = b(1, i) ; by = b(2, i) ; bz = b(3, i)
+         endif
+         visible(i) = segment_clear(self, vector_R8P(ax, ay, az), vector_R8P(bx, by, bz), tol)
+      enddo
+   endif
+   endsubroutine segments_visible_run
 
    function segment_clear(self, a, b, tol) result(clear)
    !< True if the open segment from a (on the surface) to b crosses no facet beyond tol from a.

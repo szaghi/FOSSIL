@@ -30,7 +30,9 @@
 !<      device vs serial mismatches`, step 5; `cut walls 3-D device vs serial mismatches`, the labelled wall terms of
 !<      #109 WP2 step 05; `cut bodies device vs serial mismatches`, the cut cells of several posed bodies of #109 WP3
 !<      step 03; `piece map 3-D device vs serial mismatches`, issue #105 step 3;
-!<      `probe device vs serial mismatches`, the probes and images of WP1 step 01; `curvature device vs serial
+!<      `probe device vs serial mismatches`, the probes and images of WP1 step 01; `segments visible device vs serial
+!<      mismatches`, `segments_visible` of the bench points to the far corner of the grown box, unposed and posed, #127;
+!<      `curvature device vs serial
 !<      mismatches`, the principal curvatures and directions at the feet of WP1 step 03; `closure device vs serial
 !<      mismatches`, the closure table of `fd_closure_3d`, WP1 step 04, every field by bits, copied back and resident,
 !<      posed with velocities and ILW crossings too; `closure bodies device vs serial mismatches`, the table of
@@ -142,6 +144,7 @@ integer                       :: sign_mismatch             !< Sign benchmark: de
 integer                       :: line_mismatch             !< Grid-line crossings: device vs CPU mismatches (issue #40).
 integer                       :: posed_mismatch            !< Posed queries: device vs CPU mismatches (issue #41).
 integer                       :: probe_mismatch            !< Probes and images: device vs CPU mismatches (WP1 step 01).
+integer                       :: segvis_mismatch           !< Visibility of arbitrary segments: device vs CPU (#127).
 integer                       :: curvature_mismatch        !< Shape operator at the feet: device vs CPU mismatches (step 03).
 integer                       :: closure_mismatch          !< Closure table: device vs CPU mismatches (WP1 step 04).
 integer                       :: closure_ghosts            !< Ghosts of the closure-table case.
@@ -377,6 +380,8 @@ call posed_case(mismatch=posed_mismatch)
 rich_ok = rich_ok .and. posed_mismatch == 0
 call probe_case(mismatch=probe_mismatch)
 rich_ok = rich_ok .and. probe_mismatch == 0
+call segvis_case(mismatch=segvis_mismatch)
+rich_ok = rich_ok .and. segvis_mismatch == 0
 call curvature_case(mismatch=curvature_mismatch)
 rich_ok = rich_ok .and. curvature_mismatch == 0
 call closure_case(mismatch=closure_mismatch, ghosts=closure_ghosts)
@@ -509,6 +514,7 @@ print '(A,I0)',      '   sign bench device vs serial mismatches: ', sign_mismatc
 print '(A,I0)',      '   line crossings device vs serial mismatches: ', line_mismatch
 print '(A,I0)',      '   posed device vs serial mismatches: ', posed_mismatch
 print '(A,I0)',      '   probe device vs serial mismatches: ', probe_mismatch
+print '(A,I0)',      '   segments visible device vs serial mismatches: ', segvis_mismatch
 print '(A,I0)',      '   curvature device vs serial mismatches: ', curvature_mismatch
 print '(A,I0,A,I0,A)', '   closure device vs serial mismatches: ', closure_mismatch, '  (', closure_ghosts, ' ghosts)'
 print '(A,I0,A,I0,A)', '   deformed closure device vs serial mismatches: ', deformed_mismatch, '  (', deformed_ghosts, &
@@ -599,6 +605,45 @@ contains
    call surface%exit_device
    mismatch = count(d1 /= d2) + count(c1 /= c2) + count(n1 /= n2) + count(f1 /= f2)
    endsubroutine posed_case
+
+   subroutine segvis_case(mismatch)
+   !< segments_visible(device=.true.) vs the host (#127): segments from every bench point to the far corner of the box
+   !< grown by 10 % and to its mirror point through the box centre, unposed and placed with the body's pose; visibility
+!< equal.
+   integer, intent(out)      :: mismatch !< Mismatches.
+   type(rigid_pose_t)        :: pose     !< Pose.
+   type(vector_R8P)          :: lo, hi   !< Bounding box.
+   real(R8P),    allocatable :: a(:,:), b(:,:), aw(:,:), bw(:,:) !< Segments, in the world frame.
+   logical,      allocatable :: v1(:), v2(:)   !< Visibility.
+   real(R8P)                 :: c(3), e(3)     !< Centre, half extent.
+   integer(I4P)              :: nq, m, k, st1, st2 !< Work.
+
+   nq = size(points, kind=I4P)
+   lo = surface%get_bmin() ; hi = surface%get_bmax()
+   c = 0.5_R8P * [lo%x + hi%x, lo%y + hi%y, lo%z + hi%z] ; e = 0.55_R8P * [hi%x - lo%x, hi%y - lo%y, hi%z - lo%z]
+   allocate(a(3, 2 * nq), b(3, 2 * nq), aw(3, 2 * nq), bw(3, 2 * nq), v1(2 * nq), v2(2 * nq))
+   do m = 1, nq
+      a(:, m) = [points(m)%x, points(m)%y, points(m)%z] ; b(:, m) = c + e
+      a(:, nq + m) = a(:, m) ; b(:, nq + m) = 2._R8P * c - a(:, m)
+   enddo
+   pose = pose_from_axis_angle([1._R8P, -2._R8P, 0.5_R8P], 1.1_R8P, [20._R8P, 3._R8P, -7._R8P])
+   do m = 1, 2 * nq ! the same segments placed with the body
+      aw(:, m) = to_world(pose, a(:, m)) ; bw(:, m) = to_world(pose, b(:, m))
+   enddo
+   mismatch = 0
+   call surface%enter_device
+   do k = 1, 2
+      if (k == 1) then
+         call surface%segments_visible(a, b, v1, status=st1)
+         call surface%segments_visible(a, b, v2, status=st2, device=.true.)
+      else
+         call surface%segments_visible(aw, bw, v1, status=st1, pose=pose)
+         call surface%segments_visible(aw, bw, v2, status=st2, pose=pose, device=.true.)
+      endif
+      mismatch = mismatch + count(v1 .neqv. v2) + merge(0, 1, st1 == 0 .and. st2 == 0)
+   enddo
+   call surface%exit_device
+   endsubroutine segvis_case
 
    subroutine probe_case(mismatch)
    !< probe_many_device / image_points_device vs probe_many / image_points (WP1 step 01) on the bench points: three

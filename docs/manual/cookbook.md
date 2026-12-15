@@ -467,6 +467,22 @@ An image line samples several points along the normal of each ghost point: `leng
 lines cross the island. This page is built without OpenACC, so the device routines run on the host here. See
 [IB queries](/guide/advanced/ib-queries#image-lines-and-probes-on-the-device).
 
+### Visible cloud of a ghost point
+
+<<< @/examples/snippets/ck_segments_visible-cloud.f90
+
+<<< @/examples/snippets/ck_segments_visible-device.f90
+
+<<< @/examples/output/ck_segments_visible.ansi{ansi}
+
+![two unit cubes 0.2 apart: a foot point on the face x = 1 of the first and the fluid nodes within 5h of it, each joined to the foot point, teal where visible, ember where the segment passes through a cube](../examples/images/ref-ib-queries-segments.svg){.fossil-figure}
+
+The cloud of a least-squares closure is the set of fluid nodes within a radius of the foot point that the foot point
+can see. `segments_visible` tests every pair in one call, with the rule of the probes (crossings within a tolerance
+of the start point are ignored, so a foot on the wall sees past its own facets), and the same call with
+`device=.true.` after `enter_device` returns the same bits. This page is built without OpenACC, so the device call
+runs on the host here. See [IB queries](/guide/advanced/ib-queries#segment-visibility).
+
 ### Find the ghost points of a finite-difference stencil
 
 <<< @/examples/snippets/ck_ghost_points.f90

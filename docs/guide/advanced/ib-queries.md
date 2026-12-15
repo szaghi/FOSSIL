@@ -289,6 +289,36 @@ The visibility is one any-hit kernel, shared by the CPU and the device (`fossil_
 The probe points, foot points, normals, patches, images and visibility of the device equal the host's bit for bit.
 The [cookbook recipe](/manual/cookbook#image-lines-and-probes-on-the-gpu) runs both paths.
 
+## Segment visibility
+
+A least-squares or sharp closure needs more than probes along the normal: the cloud of a ghost point is the set of
+fluid nodes that its foot point can see. `segments_visible` answers that for any batch of point pairs
+([issue #127](https://github.com/szaghi/FOSSIL/issues/127)):
+
+```text
+call surface%segments_visible(a, b, visible [, status, tolerance, pose, device])   ! a(3, n), b(3, n), visible(n)
+```
+
+- **The rule of the probes.** `visible(i)` is true when the open segment from `a(:, i)` to `b(:, i)` crosses no facet
+  at tol < t ≤ |b − a|, t the distance from a. A foot point on the wall therefore sees past the facets it lies on, and
+  a segment that ends exactly on a facet is blocked. `tolerance` defaults to 1e-9 of the box diagonal, as for
+  `probe_many`; 0 is allowed for segments between two points off the wall. On probes, `segments_visible` returns
+  `probe_many`'s visibility bit for bit.
+- **One kernel.** On a SAH BVH the call runs `bvh_segment_blocked_oac`, the any-hit kernel of the probes; on an octree
+  it falls back to the ray query (host only). The two paths agree on every one of 24 000 random segments of the test
+  (cube, marching-cubes sphere, dragon) and on segments through an edge, through a vertex, ending on a facet and in a
+  facet's plane.
+- **`pose=`.** a and b are world points; they are mapped to the body frame by R^T(x − t), the arithmetic of `to_body`,
+  and tested against the body where it is.
+- **`device=.true.`.** After `enter_device` (a SAH BVH is required) the same loop runs on the GPU: a and b are read
+  where the caller has mapped them, else copied in, and `visible` is written where mapped, else copied out. The bits
+  are the host's.
+- **Several bodies.** One surface per call; combine the results with `.and.`, each body with its own pose.
+
+![two unit cubes 0.2 apart, seen from the side of the gap: a foot point on the face x = 1 of the first cube and the fluid nodes of a grid of spacing 0.1 within 5h of it, each joined to the foot point; teal where the segment crosses no facet, ember where it passes through one of the cubes](../../examples/images/ref-ib-queries-segments.svg){.fossil-figure}
+
+<<< @/examples/output/figref-ib-queries-segments.ansi{ansi}
+
 ## Placement rules from the literature
 
 All of them are lengths for `probe_many`, one per point or several at once (`lengths(m, n)`):
