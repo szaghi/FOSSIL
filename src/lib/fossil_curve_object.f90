@@ -52,6 +52,7 @@ use fossil_surface_stl_object, only : STATUS_OK, STATUS_INVALID_INPUT, STATUS_FI
                                      SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
 use penf,                      only : I4P, R8P
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
+use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
 use fossil_query_band, only : query_band_ok, search_limit2
 implicit none
@@ -137,6 +138,7 @@ type :: curve_object
       procedure, pass(self) :: cut_cells            !< Exact cut cells of a block (issue #40).
       procedure, pass(self) :: cut_cells_device     !< cut_cells on the device (issue #100).
       procedure, pass(self) :: move                 !< Move rigidly by an in-plane pose, refit the tree (issue #41).
+      procedure, pass(self) :: update_vertices      !< New vertex positions, topology kept (#125).
       procedure, pass(self) :: state_changes        !< Fresh and dead points between two poses (issue #41).
       procedure, pass(self) :: wall_distance_many   !< Wall distance, body id, cutoff (issue #42).
       procedure, pass(self) :: curve_markers        !< Exact arc-length resampling: markers, lengths, normals (issue #42).
@@ -4210,10 +4212,48 @@ contains
    do i = 1_I4P, self%nv
       w = to_world(pose, [self%u(i), self%v(i)]) ; self%u(i) = w(1) ; self%v(i) = w(2)
    enddo
-   call curve_metrics(self)
-   call self%bvh%refit_vertices(self%u, self%v, self%next)
+   call refresh_moved_curve(self)
    if (was_on_device) call self%enter_device
    endsubroutine move
+
+   subroutine update_vertices(self, u, v, status)
+   !< New positions of the vertices of a deforming curve, its topology kept (issue #125, #109 WP5): `u(nv)`, `v(nv)` in
+   !< the curve's own vertex order (`get_vertex(i)` is the current one). Recomputed as `move` does (one shared routine):
+   !< segment lengths and normals, vertex pseudo-normals, perimeter, loop areas, centroid, bounding box; the segment tree
+   !< is refitted; loops, bodies and patches are kept. Thin sizes are dropped; the curvature of `build_curvature` is
+   !< rebuilt if it was built (#125 D2). A device copy is refreshed. Every query then equals the one of the same loops
+   !< built from scratch (bit for bit; at an exact tie between segments either may be reported; the fast winding number's
+   !< value follows the refitted tree, its sign does not change). STATUS_INVALID_INPUT, the curve unchanged: no vertices,
+   !< a wrong size, or a non-finite coordinate.
+   class(curve_object),    intent(inout)         :: self   !< Curve.
+   real(R8P),              intent(in)            :: u(:)   !< New u coordinates [nv].
+   real(R8P),              intent(in)            :: v(:)   !< New v coordinates [nv].
+   integer(I4P),           intent(out), optional :: status !< STATUS_OK or STATUS_INVALID_INPUT.
+   logical                                       :: was_on_device, curvature !< State to restore.
+
+   if (present(status)) status = STATUS_INVALID_INPUT
+   if (self%nv == 0_I4P) return
+   if (size(u) /= self%nv .or. size(v) /= self%nv) return
+   if (.not. (all(ieee_is_finite(u)) .and. all(ieee_is_finite(v)))) return
+   was_on_device = self%is_on_device
+   if (was_on_device) call self%exit_device
+   curvature = self%curv_built
+   call curve_drop_thin(self)
+   self%u(1:self%nv) = u ; self%v(1:self%nv) = v
+   call refresh_moved_curve(self)
+   if (curvature) call self%build_curvature
+   if (was_on_device) call self%enter_device
+   if (present(status)) status = STATUS_OK
+   endsubroutine update_vertices
+
+   subroutine refresh_moved_curve(self)
+   !< What `move` and `update_vertices` recompute after the vertices moved: the coordinate-derived data of `analyze`
+   !< (`curve_metrics`) and the segment tree's boxes (`refit_vertices`).
+   type(curve_object), intent(inout) :: self !< Curve.
+
+   call curve_metrics(self)
+   call self%bvh%refit_vertices(self%u, self%v, self%next)
+   endsubroutine refresh_moved_curve
 
    subroutine place_for_crossings(self, source, pose)
    !< `self`, a copy of `source` (same loops, same tree), takes the vertices of `source` moved by `pose` for the line

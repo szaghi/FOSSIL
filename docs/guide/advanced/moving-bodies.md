@@ -589,6 +589,14 @@ call body%update_vertices(positions, status=status)
 
 <<< @/examples/output/figref-deforming.ansi{ansi}
 
+Curves have the twin `curve%update_vertices(u, v, status)`: the new coordinates in the curve's own vertex order
+(`get_vertex(i)` is the current one), the same recompute as `move` (segment lengths and normals, pseudo-normals,
+areas, perimeter, the segment tree refitted), thin sizes dropped, the curvature of `build_curvature` rebuilt if built.
+
+![an ellipse of semi-axes 1 and 0.5 drawn in dark brown and the same 64 vertices after curve%update_vertices bent it, the ends fixed and the middle raised by 0.35, in yellow; 10 points with red segments to their closest points on the bent curve](../../examples/images/ref-deforming-2d.svg){.fossil-figure}
+
+<<< @/examples/output/figref-deforming-2d.ansi{ansi}
+
 The cube's 26 vertices (corners, edge midpoints and face centres) move onto the sphere; its 48 facets become a coarse
 sphere, of volume 1.644 against the sphere's 2.145: the facets are chords. A run example: the update, the same facets deformed and built from scratch, a rigid motion given as positions,
 and a refusal.
