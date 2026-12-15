@@ -609,7 +609,7 @@ contains
    subroutine segvis_case(mismatch)
    !< segments_visible(device=.true.) vs the host (#127): segments from every bench point to the far corner of the box
    !< grown by 10 % and to its mirror point through the box centre, unposed and placed with the body's pose; visibility
-!< equal.
+   !< equal.
    integer, intent(out)      :: mismatch !< Mismatches.
    type(rigid_pose_t)        :: pose     !< Pose.
    type(vector_R8P)          :: lo, hi   !< Bounding box.
@@ -642,8 +642,49 @@ contains
       endif
       mismatch = mismatch + count(v1 .neqv. v2) + merge(0, 1, st1 == 0 .and. st2 == 0)
    enddo
+   if (timing) call segvis_timing(a, c, e, nq)
    call surface%exit_device
    endsubroutine segvis_case
+
+   subroutine segvis_timing(a, c, e, nq)
+   !< 10^6 segments (the bench points to random points of the grown box, repeated): host, device copied, device
+   !< resident (a, b, visible mapped by the caller); best of 5 after a warm-up. The surface is entered.
+   real(R8P),    intent(in) :: a(:,:) !< Segment starts [3, nq].
+   real(R8P),    intent(in) :: c(3)   !< Box centre.
+   real(R8P),    intent(in) :: e(3)   !< Box half extent.
+   integer(I4P), intent(in) :: nq     !< Starts.
+   integer(I4P), parameter :: NS = 1000000_I4P !< Segments.
+   real(R8P), allocatable  :: sa(:,:), sb(:,:) !< Segments.
+   logical,   allocatable  :: sv(:)            !< Visibility.
+   real(R8P)               :: t(3), rr(3)      !< Times, work.
+   integer(I8P)            :: c0, c1, rate     !< Clock.
+   integer(I4P)            :: i, w, rep        !< Counters.
+
+   allocate(sa(3, NS), sb(3, NS), sv(NS))
+   do i = 1, NS
+      call random_number(rr)
+      sa(:, i) = a(:, mod(i - 1, nq) + 1) ; sb(:, i) = c - e + 2._R8P * e * rr
+   enddo
+   call system_clock(count_rate=rate)
+   t = huge(1._R8P)
+   do w = 1, 3 ! path by path, so a device call follows a device call (a GPU left idle clocks down)
+      do rep = 0, 5
+         !$acc wait
+         select case (w)
+         case (1)
+            call system_clock(c0) ; call surface%segments_visible(sa, sb, sv) ; call system_clock(c1)
+         case (2)
+            call system_clock(c0) ; call surface%segments_visible(sa, sb, sv, device=.true.) ; call system_clock(c1)
+         case (3)
+            !$acc data copyin(sa, sb) create(sv)
+            call system_clock(c0) ; call surface%segments_visible(sa, sb, sv, device=.true.) ; call system_clock(c1)
+            !$acc end data
+         endselect
+         if (rep > 0) t(w) = min(t(w), real(c1 - c0, R8P) / real(rate, R8P))
+      enddo
+   enddo
+   print '(A,3F11.5)', '   segments visible timing [s] (10^6 segments, best of 5): host, device copied, resident ', t
+   endsubroutine segvis_timing
 
    subroutine probe_case(mismatch)
    !< probe_many_device / image_points_device vs probe_many / image_points (WP1 step 01) on the bench points: three

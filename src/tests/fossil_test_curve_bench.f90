@@ -198,7 +198,7 @@ contains
       call box(cur, p, (hi - lo) / real(max(n, 1), R8P), ALGO(a), NAME(a))
       call posed(cur, p, ALGO(a), NAME(a))
       if (a == 1) call probe(cur, p(:, 1::3), maxval(hi - lo) / real(max(n, 1), R8P)) ! every third point: the test budget
-      if (a == 1) call segvis(cur, p(:, 1::3))
+      if (a == 1) call segvis(cur, p(:, 1::30)) ! every 30th point: the long segments cost the test budget
       if (a == 1) call curvature(cur, p)
       if (a == 1) call closure(cur, lo, hi)
       if (a == 1) call closure_bodies(cur, lo, hi)

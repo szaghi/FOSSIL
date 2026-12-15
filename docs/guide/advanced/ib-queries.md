@@ -321,6 +321,20 @@ call surface%segments_visible(a, b, visible [, status, tolerance, pose, device])
   either end is blocked. It agrees with brute force over every segment on 8 000 random segments and with
   `probe_many` on its probes.
 
+**Validation and cost.** The validation program `fossil_val_probe_visibility` checks both calls against the
+definitions the kernels replaced: in 3-D, the ray query `intersect_ray_all` with the same hit filter; in 2-D, brute
+force over every curve segment. Each mesh contributes the clouds of 300 feet: the nodes of a grid of spacing h = 1/64
+of the box diagonal within 5h of the foot, with the default tolerance (curves: the foot's segment or vertex excluded).
+Each mesh also contributes 20 000 random pairs with tolerance 0. The result is 0 differences on 1 405 421 cloud
+segments and 180 000 pairs over nine surfaces (bunny, both dragons, cubes, wing, a 1e-3 plate, a 1e-3 gap), and on
+70 391 cloud segments and 60 000 pairs over three curves. On the host (gfortran -O2, one thread), 10^6 cloud segments
+take 2.3-2.4 s on the bunny and dragon-fine, 0.3-1.6 s on the cubes and the wing, and 0.04-0.09 s on the curves.
+On an RTX 4070 (nvfortran 26.9), 10^6 segments on dragon-fine, from the bench points to random points of its box,
+take 1.58 s on the host, 0.49 s on the device copied and 0.49 s resident (`fossil_test_distance_bench`, timing
+tables). These segments cross the whole box, which makes them longer than cloud segments. Copied equals resident, so the copies
+cost nothing next to the traversal. The exact crossing test is FP64, which this consumer card runs at 1/64 of its FP32
+rate; a data-centre GPU should do better, but that has not been measured.
+
 ![two unit cubes 0.2 apart, seen from the side of the gap: a foot point on the face x = 1 of the first cube and the fluid nodes of a grid of spacing 0.1 within 5h of it, each joined to the foot point; teal where the segment crosses no facet, ember where it passes through one of the cubes](../../examples/images/ref-ib-queries-segments.svg){.fossil-figure}
 
 <<< @/examples/output/figref-ib-queries-segments.ansi{ansi}

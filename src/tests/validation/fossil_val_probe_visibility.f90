@@ -20,6 +20,10 @@ program fossil_val_probe_visibility
 !< bodies); per point 4 probes (sqrt(2) dx, -dx with dx = 0.02 diagonal, uniform lengths in +-0.4 and +-1.2 diagonal:
 !< the long inward ones cross the far side of a convex body) and the image point. Passes iff every mismatch count is 0
 !< and each mesh has blocked and visible probes.
+!< Arbitrary segments (#127, `segments_visible`): per mesh the clouds of NC feet (the grid nodes of spacing
+!< h = diagonal / 64 within 5h of each foot, foot -> node, default tolerance; curves: the foot's segment or vertex
+!< excluded) and NP random point pairs (tolerance 0; curves: no exclusion), against the same references; each mesh
+!< must have blocked and visible segments; the host time of the batch is printed.
 use fossil,                only : surface_stl_object, facet_object, curve_object
 use fossil_box_predicates, only : segments_intersect_2d
 use fossil_ray_query,      only : ray_hit_t
@@ -30,6 +34,7 @@ implicit none
 
 integer(I4P), parameter         :: NP = 20000_I4P !< Points per mesh.
 integer(I4P), parameter         :: M = 4_I4P      !< Probes per point.
+integer(I4P), parameter         :: NC = 300_I4P   !< Feet whose clouds are tested (#127).
 character(len=*), parameter     :: FILES(7) = [character(len=32) :: 'src/tests/bunny.stl', 'src/tests/dragon-fine.stl', &
                                                'src/tests/dragon.stl', 'src/tests/cube-01.stl', 'src/tests/cube-05.stl', &
                                                'src/tests/naca0012-binary.stl', 'src/tests/cube_disconnect.stl']
@@ -118,7 +123,7 @@ v = [0._R8P, 0._R8P, 0.002_R8P, 0.002_R8P, 0.003_R8P, 0.003_R8P, 0.005_R8P, 0.00
 call set_next([4_I4P, 4_I4P])
 call check_curve('two thin plates 1e-3 apart', [4_I4P, 4_I4P])
 
-print '(A,I0,A,I0)', 'all meshes: probes and images ', total, ', visibility mismatches ', mism
+print '(A,I0,A,I0)', 'all meshes: probes, images and segments ', total, ', visibility mismatches ', mism
 print '(A,L1)', 'Are all tests passed? ', ok
 if (.not. ok) error stop 1
 
@@ -155,7 +160,66 @@ contains
       if (ivis(i) .neqv. ray_visible(fi(:, i), img(:, i), tol)) nref = nref + 1_I4P
    enddo
    call report(name, s%get_facets_number(), nprobe, nb, nref)
+   call segments_surface(name, ft, lo, hi, diag)
    endsubroutine check_surface
+
+   subroutine segments_surface(name, ft, lo, hi, diag)
+   !< Arbitrary segments against the ray-query reference: clouds of NC feet (default tolerance) and NP random pairs
+   !< (tolerance 0).
+   character(len=*), intent(in) :: name           !< Mesh label.
+   real(R8P),        intent(in) :: ft(:,:)        !< Foot points [3, NP].
+   real(R8P),        intent(in) :: lo(3), hi(3), diag !< Grown box, diagonal.
+   real(R8P), allocatable       :: a(:,:), b(:,:) !< Segments.
+   logical, allocatable         :: vis(:)         !< Visibility.
+   real(R8P)                    :: h, x(3), t0, t1, tol !< Work.
+   integer(I4P)                 :: i, j, k, l, n, ncl, nref, nb, np2 !< Counters.
+   integer(I8P)                 :: c0, c1, cr     !< Clock.
+
+   h = diag / 64._R8P ; tol = 1.e-9_R8P * diag
+   allocate(a(3, NC * 1000), b(3, NC * 1000))
+   n = 0
+   do i = 1, NC
+      do l = -5, 5 ; do k = -5, 5 ; do j = -5, 5
+         x = h * [real(nint(ft(1, i) / h) + j, R8P), real(nint(ft(2, i) / h) + k, R8P), real(nint(ft(3, i) / h) + l, R8P)]
+         if (norm2(x - ft(:, i)) > 5._R8P * h .or. n >= size(a, 2)) cycle
+         n = n + 1 ; a(:, n) = ft(:, i) ; b(:, n) = x
+      enddo ; enddo ; enddo
+   enddo
+   ncl = n
+   allocate(vis(ncl))
+   call system_clock(c0, cr) ; call s%segments_visible(a(:, 1:ncl), b(:, 1:ncl), vis) ; call system_clock(c1)
+   t0 = real(c1 - c0, R8P) / real(cr, R8P)
+   nref = 0 ; nb = count(.not. vis)
+   do i = 1, ncl
+      if (vis(i) .neqv. ray_visible(a(:, i), b(:, i), tol)) nref = nref + 1_I4P
+   enddo
+   call report_segments(name // ' clouds', ncl, nb, nref, t0)
+   np2 = NP
+   deallocate(a, b, vis) ; allocate(a(3, np2), b(3, np2), vis(np2))
+   do i = 1, np2
+      a(:, i) = [lo(1) + rnd() * (hi(1) - lo(1)), lo(2) + rnd() * (hi(2) - lo(2)), lo(3) + rnd() * (hi(3) - lo(3))]
+      b(:, i) = [lo(1) + rnd() * (hi(1) - lo(1)), lo(2) + rnd() * (hi(2) - lo(2)), lo(3) + rnd() * (hi(3) - lo(3))]
+   enddo
+   call system_clock(c0, cr) ; call s%segments_visible(a, b, vis, tolerance=0._R8P) ; call system_clock(c1)
+   t1 = real(c1 - c0, R8P) / real(cr, R8P)
+   nref = 0 ; nb = count(.not. vis)
+   do i = 1, np2
+      if (vis(i) .neqv. ray_visible(a(:, i), b(:, i), 0._R8P)) nref = nref + 1_I4P
+   enddo
+   call report_segments(name // ' random pairs', np2, nb, nref, t1)
+   endsubroutine segments_surface
+
+   subroutine report_segments(name, n, nb, nref, t)
+   !< One line per segment batch; updates the totals and the pass flag.
+   character(len=*), intent(in) :: name !< Label.
+   integer(I4P),     intent(in) :: n, nb, nref !< Segments, blocked, mismatches.
+   real(R8P),        intent(in) :: t    !< Host time of the call [s].
+
+   print '(A,A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2,A)', name, ': segments ', n, ', blocked ', nb, ', visibility mismatches ', &
+         nref, ', host time ', t, ' s (', t * 1.e6_R8P / real(max(n, 1_I4P), R8P), ' s per 10^6)'
+   total = total + n ; mism = mism + nref
+   ok = ok .and. nref == 0_I4P .and. nb > 0_I4P .and. nb < n
+   endsubroutine report_segments
 
    function ray_visible(a, b, tol) result(clear)
    !< The former `segment_clear`: no hit of the ray from a along (b - a) / |b - a| at tol < t <= |b - a|.
@@ -233,7 +297,57 @@ contains
       if (ivis(i) .neqv. brute_visible(fi(:, i), img(:, i), sg(i), vx(i))) nref = nref + 1_I4P
    enddo
    call report(name, size(u, kind=I4P), nprobe, nb, nref)
+   call segments_curve(c, name, ft, sg, vx, lo, hi, diag)
    endsubroutine check_curve
+
+   subroutine segments_curve(c, name, ft, sg, vx, lo, hi, diag)
+   !< Arbitrary segments against brute force: clouds of NC feet (the foot's segment or vertex excluded) and NP random
+   !< pairs (no exclusion).
+   type(curve_object), intent(in) :: c            !< Curve.
+   character(len=*),   intent(in) :: name         !< Label.
+   real(R8P),          intent(in) :: ft(:,:)      !< Foot points [2, NP].
+   integer(I4P),       intent(in) :: sg(:), vx(:) !< Foot segments and vertices.
+   real(R8P),          intent(in) :: lo(2), hi(2), diag !< Grown box, diagonal.
+   real(R8P), allocatable         :: a(:,:), b(:,:) !< Segments.
+   integer(I4P), allocatable      :: es(:), ev(:) !< Exclusions.
+   logical, allocatable           :: vis(:)       !< Visibility.
+   real(R8P)                      :: h, x(2), t0, t1 !< Work.
+   integer(I4P)                   :: i, j, k, n, nref, nb, np2 !< Counters.
+   integer(I8P)                   :: c0, c1, cr   !< Clock.
+
+   h = diag / 64._R8P
+   allocate(a(2, NC * 100), b(2, NC * 100), es(NC * 100), ev(NC * 100))
+   n = 0
+   do i = 1, NC
+      do k = -5, 5 ; do j = -5, 5
+         x = h * [real(nint(ft(1, i) / h) + j, R8P), real(nint(ft(2, i) / h) + k, R8P)]
+         if (norm2(x - ft(:, i)) > 5._R8P * h .or. n >= size(a, 2)) cycle
+         n = n + 1 ; a(:, n) = ft(:, i) ; b(:, n) = x ; es(n) = sg(i) ; ev(n) = vx(i)
+      enddo ; enddo
+   enddo
+   allocate(vis(n))
+   call system_clock(c0, cr)
+   call c%segments_visible(a(:, 1:n), b(:, 1:n), vis, segments=es(1:n), vertices=ev(1:n))
+   call system_clock(c1) ; t0 = real(c1 - c0, R8P) / real(cr, R8P)
+   nref = 0 ; nb = count(.not. vis)
+   do i = 1, n
+      if (vis(i) .neqv. brute_visible(a(:, i), b(:, i), es(i), ev(i))) nref = nref + 1_I4P
+   enddo
+   call report_segments(name // ' clouds', n, nb, nref, t0)
+   np2 = NP
+   deallocate(a, b, vis) ; allocate(a(2, np2), b(2, np2), vis(np2))
+   do i = 1, np2
+      a(:, i) = [lo(1) + rnd() * (hi(1) - lo(1)), lo(2) + rnd() * (hi(2) - lo(2))]
+      b(:, i) = [lo(1) + rnd() * (hi(1) - lo(1)), lo(2) + rnd() * (hi(2) - lo(2))]
+   enddo
+   call system_clock(c0, cr) ; call c%segments_visible(a, b, vis) ; call system_clock(c1)
+   t1 = real(c1 - c0, R8P) / real(cr, R8P)
+   nref = 0 ; nb = count(.not. vis)
+   do i = 1, np2
+      if (vis(i) .neqv. brute_visible(a(:, i), b(:, i), 0_I4P, 0_I4P)) nref = nref + 1_I4P
+   enddo
+   call report_segments(name // ' random pairs', np2, nb, nref, t1)
+   endsubroutine segments_curve
 
    function brute_visible(a, b, s0, v0) result(clear)
    !< The issue #37 definition by brute force: the closed segment a-b meets no curve segment but those at the foot (the
