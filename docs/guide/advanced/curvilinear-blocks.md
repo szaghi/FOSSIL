@@ -130,8 +130,8 @@ the transform (−1, −2), the index reversal; on the disc, the seam (face 1 on
 
 ## Cell geometry
 
-Geometric layer (`definitions/jacobian.md`,
-`properties/geometric-conservation-law.md` in `curvilinear-metric-discretization`):
+Geometric layer (`definitions/jacobian.md` in `curvilinear-metric-discretization`,
+`properties/geometric-conservation-law.md` in `structured-mesh-methods`):
 
 - **Face area vectors.** A bilinear face with corners `a, b, c, d` (in cyclic
   order) has the exact area vector ∫ x_s × x_t ds dt = ½ (c − a) × (d − b).
@@ -275,7 +275,9 @@ layer would hold. Interpolating exp(x) cos(3y) there, width 2 errs by 1.29e-1 an
 
 ## Quality metrics
 
-The wiki defines none, so FOSSIL defines them *(gk)*, per cell:
+The wiki's `definitions/mesh-quality-metric.md` (`structured-mesh-methods`) gives Knupp's algebraic framework: shape
+metrics referenced to an ideal element, the condition number. FOSSIL reports the engineering metrics instead, defined
+here *(gk)*, per cell:
 
 | Metric | Definition |
 |--------|-----------|
