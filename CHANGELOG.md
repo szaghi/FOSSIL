@@ -4,6 +4,51 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.4.0] — 2026-12-15
+### Added
+- **query**: Bound rich surface and curve batches on CPU and GPU
+
+- **surface**: Medial-axis ties in query_many_device
+
+- **curve**: Medial-axis ties in query_many_device
+
+- **surface**: Update_vertices for a deforming body
+
+- **curve**: Update_vertices for a deforming curve
+
+- **ib**: Wall velocity of a deforming body at the closure
+
+- **surface**: Batched visibility of arbitrary segments, host and device
+
+- **curve**: Batched visibility of arbitrary segments, host and device
+
+
+### Documentation
+- **query**: Illustrate distance bands and near-wall benchmarks
+
+- **guide**: The device query's outputs as query_many_device has them
+
+- **curvilinear**: Cite the wiki pages in their bundles
+
+
+### Fixed
+- **facet**: Keep nearby lists out of the nvfortran copy defect
+
+- **selfint**: Report exact duplicate facets
+
+
+### Performance
+- **query**: Measure rich queries on uniform and near-wall blocks
+
+- **aabb**: Rebuild a refitted tree when its SAH cost has grown
+
+- **surface**: Sum each vertex pseudo-normal once
+
+- **curvature**: Evaluate the fallback operators only where a fit is missing
+
+- **surface**: Thread the per-vertex passes of an update
+
+
 ## [3.3.1] — 2026-12-10
 ### Added
 - **ib**: Probes and image points on the device, several probes per point
