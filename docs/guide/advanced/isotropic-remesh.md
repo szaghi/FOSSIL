@@ -262,9 +262,25 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
   1.33L]` survive untouched. Ratio fixed in the literature; not a
   parameter.
 - **Connectivity is rebuilt every pass**, not incrementally maintained.
-  Per-pass cost is `O(N log N)` instead of `O(δ_changed)`. Acceptable
-  for typical inputs; a 70k-facet remesh runs in ~1 s. For million-
-  facet meshes consider running fewer iterations.
+  Per-pass cost is `O(N log N)` instead of `O(δ_changed)`. Five
+  iterations at the median edge take 1.4 s on the dragon (6588 facets),
+  6.5 s on the fine dragon (24 318) and 15 s on the bunny (69 451), on
+  one core of a Core i9-13900KF. For million-facet meshes consider
+  fewer iterations.
+- **An open surface shrinks without `preserve_features`.** The
+  relaxation pulls the vertices of an open boundary inwards at every
+  iteration, and the error bound does not see it, because it measures
+  the result against the input and not the reverse. A flat unit square
+  (800 facets) keeps 0.77 of its area after 2 iterations and 0.18 after
+  10, with `REM_STATUS_OK`. Pass `preserve_features=.true.` on an open
+  surface: the square then keeps its area.
+- **A coarse mesh is refined slowly without `preserve_features`.** The
+  default path makes one split pass per iteration, and a pass skips the
+  edges whose facets an earlier split of the same pass consumed:
+  `cube-01.stl` (48 facets) at `L = 0.1` has 340 facets and edges of
+  5.7 L after 3 iterations. `preserve_features=.true.` splits in rounds
+  until no edge is above `4L/3`, and gives 1384 facets with edges up to
+  1.5 L there ([#128](https://github.com/szaghi/FOSSIL/issues/128)).
 - **Volume drift compounds across iterations and calls.** It shrinks per
   iteration (see the first item) but does not stop: verify it with
   `surface%get_volume()` before and after. Do not use the remesh in

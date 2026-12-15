@@ -232,7 +232,10 @@ forcing needs a spacing of 0.8–1.2 Δx (Cheylan et al. 2023).
   - One calibration pass rescales that target by Δx over the measured mean
     spacing, because the remesher's edges come out short.
   - `spacing_fraction` reports the fraction of nearest-neighbour spacings
-    inside the window.
+    inside the window. A spacing is the straight distance between two
+    centroids, so across a 90° crease it reads 0.707 of the distance along
+    the surface: markers spaced Δx on the surface count as outside the
+    window there.
   - Pass `preserve_features=.true.` on bodies with sharp edges. The
     remesh then keeps the creases and moves the vertices of their straight
     runs along them (see
