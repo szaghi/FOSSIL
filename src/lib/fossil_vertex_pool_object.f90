@@ -64,6 +64,7 @@ type :: vertex_pool_object
       procedure, pass(self) :: vertex_count
       procedure, pass(self) :: facets_count
       procedure, pass(self) :: coord
+      procedure, pass(self) :: set_coords      !< Replace every coordinate, ids kept (a deforming surface, #125).
       procedure, pass(self) :: facet_vid
       procedure, pass(self) :: facets_at_count !< Number of (facet, local_v) pairs referencing pool vertex vid.
       procedure, pass(self) :: facets_at       !< k-th (facet_id, local_v) pair referencing pool vertex vid.
@@ -510,6 +511,23 @@ contains
       v = vector_R8P(0._R8P, 0._R8P, 0._R8P)
    endif
    endfunction coord
+
+   subroutine set_coords(self, xyz, status)
+   !< Replace the coordinate of every pool vertex by `xyz(:, vid)` (issue #125: a deforming surface). The ids, the
+   !< facet map and the inverted index are kept: the pool is not re-hashed, so two vertices that become coincident
+   !< keep their ids. status 1 (pool unchanged) unless `xyz` is [3, vertex_count()] on an initialized pool.
+   class(vertex_pool_object), intent(inout)         :: self     !< Vertex pool.
+   real(R8P),                 intent(in)            :: xyz(:,:) !< New coordinates [3, vertex_count()].
+   integer(I4P),              intent(out), optional :: status   !< 0 ok, 1 wrong shape or not initialized.
+   integer(I4P)                                     :: vid      !< Counter.
+
+   if (present(status)) status = 1_I4P
+   if (.not. self%is_initialized .or. size(xyz, 1) /= 3 .or. size(xyz, 2) /= self%n_vertices) return
+   do vid = 1_I4P, self%n_vertices
+      self%coord_(vid)%x = xyz(1, vid) ; self%coord_(vid)%y = xyz(2, vid) ; self%coord_(vid)%z = xyz(3, vid)
+   enddo
+   if (present(status)) status = 0_I4P
+   endsubroutine set_coords
 
    pure function facet_vid(self, facet_id, local_v) result(vid)
    !< Return the pool vertex id for (facet_id, local_v). Returns 0 if out of range.

@@ -1,0 +1,6 @@
+$ ref_deforming
+vertices 26, facets 48, status OK T
+volume  1.64370 (sphere  2.14466)
+distances equal to the rebuilt surface bit for bit: T (3 of 8 points inside)
+after the pose: volume  1.64370, change  2.22E-16
+wrong shape refused: T, volume still  1.64370

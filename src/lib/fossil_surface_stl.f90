@@ -291,6 +291,7 @@ type :: surface_stl_object
       procedure, pass(self) :: line_crossings_many             !< Crossings of many parallel lines, fixed buffers (issue #40).
       procedure, pass(self) :: line_crossings_many_device      !< line_crossings_many on the device (issue #40).
       procedure, pass(self) :: move                            !< Move rigidly by a pose, refit the tree (issue #41).
+      procedure, pass(self) :: update_vertices                 !< New vertex positions, topology kept (#125).
       procedure, pass(self) :: state_changes                   !< Fresh and dead points between two poses (issue #41).
       procedure, pass(self) :: wall_distance_many              !< Wall distance, body id, early cutoff (issue #42).
       procedure, pass(self) :: wall_distance_many_device       !< wall_distance_many on the device (issue #42).
@@ -4290,6 +4291,67 @@ contains
                                          vid2=self%vertex_pool%facet_vid(ff, 2_I4P), &
                                          vid3=self%vertex_pool%facet_vid(ff, 3_I4P))
    enddo
+   call refresh_moved_geometry(self)
+   if (self%curvature_built) then ! the principal directions turn with the body (#109); curvatures and corner map kept
+      do ff = 1, size(self%curv_d, 3)
+         self%curv_d(:, 1, ff) = rotate(pose, self%curv_d(:, 1, ff)) ; self%curv_d(:, 2, ff) = rotate(pose, self%curv_d(:, 2, ff))
+      enddo
+   endif
+   if (was_on_device) call self%enter_device
+   endsubroutine move
+
+   subroutine update_vertices(self, positions, status)
+   !< New positions of the vertices of a deforming surface, its topology kept (issue #125, #109 WP5).
+   !<
+   !< `positions(3, nv)` is indexed by vertex-pool id (nv = `get_vertex_pool()%vertex_count()`, the ids of
+   !< `transfer_field_3d`'s vertex fields). The pool is not re-hashed: ids stay fixed, also when two vertices become
+   !< coincident (contact), and corners that share a vertex keep sharing it. Recomputed as `move` does (one shared
+   !< routine): facet metrix, bounding box, area, volume, centroid, pseudo-normals and their payload, the winding cache,
+   !< `tri_vertices`; the SAH BVH is refitted, an octree rebuilt; connectivity, shells and bodies are kept. Feature edges
+   !< and thin sizes are dropped (stale); the shape operator of `build_curvature` is rebuilt if it was built (#125 D2).
+   !< A device copy (`enter_device`) is refreshed. Without contact, every query equals the one of the same facets
+   !< analyzed from scratch (bit for bit; at an exact tie between facets either may be reported; the fast winding number
+   !< sums over the tree's nodes, so its value follows the refitted tree, its sign does not change).
+   !< STATUS_INVALID_INPUT, the surface unchanged: no facets, `positions` not [3, nv], or a non-finite coordinate.
+   class(surface_stl_object), intent(inout)         :: self          !< Surface.
+   real(R8P),                 intent(in)            :: positions(:,:) !< New positions [3, nv], by pool id.
+   integer(I4P),              intent(out), optional :: status        !< STATUS_OK or STATUS_INVALID_INPUT.
+   integer(I4P)                                     :: f, k, vid     !< Counters.
+   logical                                          :: was_on_device, curvature !< State to restore.
+
+   if (present(status)) status = STATUS_INVALID_INPUT
+   if (self%facets_number == 0_I4P) return
+   if (size(positions, 1) /= 3 .or. size(positions, 2) /= self%vertex_pool%vertex_count()) return
+   if (.not. all(ieee_is_finite(positions))) return
+   was_on_device = self%is_on_device
+   if (was_on_device) call self%exit_device
+   curvature = self%curvature_built
+   call drop_features(self)
+   call drop_thin(self)
+   call drop_curvature(self)
+   call self%vertex_pool%set_coords(positions)
+   do f = 1_I4P, self%facets_number
+      do k = 1, 3
+         vid = self%facet(f)%vertex_id(k)
+         self%facet(f)%vertex(k)%x = positions(1, vid)
+         self%facet(f)%vertex(k)%y = positions(2, vid)
+         self%facet(f)%vertex(k)%z = positions(3, vid)
+      enddo
+   enddo
+   call self%compute_metrix
+   call refresh_moved_geometry(self)
+   if (curvature) call self%build_curvature
+   if (was_on_device) call self%enter_device
+   if (present(status)) status = STATUS_OK
+   endsubroutine update_vertices
+
+   subroutine refresh_moved_geometry(self)
+   !< What `move` and `update_vertices` recompute after the vertices moved, the facet metrix and the vertex pool being
+   !< up to date: the tree (SAH BVH refitted, an octree rebuilt), area, volume, centroid, pseudo-normals and their
+   !< payload, the winding cache, `tri_vertices`.
+   type(surface_stl_object), intent(inout) :: self !< Surface.
+   integer(I4P)                            :: ff   !< Counter.
+
    if (self%aabb%get_tree_kind() == AABB_TREE_SAH_BVH) then
       call self%aabb%refit(facet=self%facet)
    else
@@ -4308,13 +4370,7 @@ contains
                                   self%facet(ff)%vertex(2)%x, self%facet(ff)%vertex(2)%y, self%facet(ff)%vertex(2)%z, &
                                   self%facet(ff)%vertex(3)%x, self%facet(ff)%vertex(3)%y, self%facet(ff)%vertex(3)%z]
    enddo
-   if (self%curvature_built) then ! the principal directions turn with the body (#109); curvatures and corner map kept
-      do ff = 1, size(self%curv_d, 3)
-         self%curv_d(:, 1, ff) = rotate(pose, self%curv_d(:, 1, ff)) ; self%curv_d(:, 2, ff) = rotate(pose, self%curv_d(:, 2, ff))
-      enddo
-   endif
-   if (was_on_device) call self%enter_device
-   endsubroutine move
+   endsubroutine refresh_moved_geometry
 
    recursive function is_point_inside(self, point, sign_algorithm, pose) result(is_inside)
    !< Compute sign.

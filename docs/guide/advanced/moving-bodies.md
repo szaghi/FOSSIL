@@ -560,6 +560,43 @@ eight cells at the blade tips hold a fluid piece bounded by both walls. Asked fo
 
 <<< @/examples/output/figref-moving-bodies-several.ansi{ansi}
 
+## Deforming bodies
+
+A body whose surface changes shape over a step, with its facets and their connections fixed, gets new vertex positions
+by `update_vertices` (issue #125, roadmap #109 WP5) instead of a rebuild:
+
+```fortran
+pool => body%get_vertex_pool()                 ! positions(3, pool%vertex_count()), by vertex-pool id
+call body%update_vertices(positions, status=status)
+```
+
+- **Indexing.** `positions(:, vid)` is the new position of pool vertex `vid` (`get_vertex_pool()%coord(vid)` is the
+  current one): the ids of `transfer_field_3d`'s vertex fields. The pool is not rebuilt, so the ids stay fixed, also
+  when two vertices meet, and corners that share a vertex keep sharing it: no crack can open.
+- **What is recomputed**, as `move` does (they share the routine): facet planes and boxes, area, volume, centroid,
+  pseudo-normals, the winding-number cache, the facet vertices the device uses. The SAH BVH is refitted (an octree is
+  rebuilt); connectivity, shells and bodies are kept.
+- **What is dropped:** feature edges (`build_features`) and thin sizes (`build_thin`); call them again if needed. The
+  shape operator of `build_curvature` is rebuilt when it was built, so the closure table's curvatures follow the
+  shape.
+- **Results.** Without contact, every query equals the one of the same facets built from scratch, bit for bit. At an
+  edge or a vertex two facets tie: either may be reported, and its foot is the same point to a few ulps. The fast
+  winding number sums over the tree's nodes, so its value follows the refitted tree; its sign does not change.
+- **Refusals.** A wrong shape of `positions` or a non-finite coordinate returns `STATUS_INVALID_INPUT` and leaves the
+  surface unchanged. A device copy (`enter_device`) is refreshed.
+
+![the unit cube drawn translucent and the same 48 facets after update_vertices moved every vertex onto a sphere of radius 0.8 about its centre, in stone; 12 points around it with red segments to their closest points on the deformed surface](../../examples/images/ref-deforming.svg){.fossil-figure}
+
+<<< @/examples/output/figref-deforming.ansi{ansi}
+
+The cube's 26 vertices (corners, edge midpoints and face centres) move onto the sphere; its 48 facets become a coarse
+sphere, of volume 1.644 against the sphere's 2.145: the facets are chords. A run example: the update, the same facets deformed and built from scratch, a rigid motion given as positions,
+and a refusal.
+
+<<< @/examples/snippets/ref_deforming.f90
+
+<<< @/examples/output/ref_deforming.ansi{ansi}
+
 ## Results
 
 | Case | Result |
