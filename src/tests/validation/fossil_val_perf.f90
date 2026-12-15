@@ -20,7 +20,7 @@ use fossil,                   only : surface_stl_object, curve_object, facet_obj
                                      swept_cells_3d, curvilinear_block_t, curvilinear_block_2d_t, topo_record_t, &
                                      TOPO_BOUNDARY, wall_cutter, wall_cutter_2d, hole_flags, hole_flags_2d, block_logical_t, &
                                      donor_set_t, donor_candidates, donor_candidates_2d, overset_mask_t, classify, &
-                                     classify_2d, SELECT_EXPLICIT
+                                     classify_2d, SELECT_EXPLICIT, SIGN_FAST_WINDING_NUMBER
 use penf,                     only : I4P, I8P, R8P
 use vecfor,                   only : vector_R8P
 
@@ -29,6 +29,7 @@ private
 public :: hash_t, hash_add, tic, toc, report, header_line, perf_ok
 public :: k_distance_many, k_query_many, k_box_classify, k_curve_distance, k_body_cubes, k_body_large
 public :: k_cut_2d, k_cut_3d, k_swept_2d, k_swept_3d, k_toi_3d, k_toi_cubes, k_toi_2d, k_remesh, k_decimate
+public :: k_update, k_analyze
 public :: k_overset_2d, k_overset_3d, ellipse, scale_to_unit, centre, want, perf_only
 
 integer(I8P), parameter :: P1 = 2147483647_I8P, P2 = 2147483629_I8P !< Primes < 2^31.
@@ -827,6 +828,110 @@ contains
    call report('processing', 'decimate', sz, int(n0, I8P), t, h)
    endsubroutine k_decimate
 
+   ! -------------------------------------------------------------------------------------------------------- deforming
+   subroutine hash_deformed(h, s, curvature)
+   !< Add what an update or analyze computes: the facets' pseudo-normals, volume, centroid, and the outputs of queries
+   !< reading the pnormal / winding payloads, `tri_vertices` and (with curvature) the shape operator, at 12^3 points.
+   type(hash_t),             intent(inout) :: h         !< Hash.
+   type(surface_stl_object), intent(in)    :: s         !< Surface.
+   logical,                  intent(in)    :: curvature !< Shape operator built.
+   type(facet_object), pointer             :: f         !< Facet.
+   type(vector_R8P), allocatable           :: pts(:)    !< Points.
+   type(vector_R8P)                        :: c         !< Centroid.
+   real(R8P), allocatable                  :: lo(:,:), hi(:,:), d(:), cp(:,:), nr(:,:), k(:,:), dd(:,:,:) !< Outputs.
+   integer(I4P)                            :: i, j      !< Counters.
+
+   call hash_add(h, s%get_facets_number())
+   do i = 1, s%get_facets_number()
+      f => s%facet_at(i)
+      do j = 1, 3
+         call hash_add(h, [f%vertex_pnormal(j)%x, f%vertex_pnormal(j)%y, f%vertex_pnormal(j)%z, &
+                           f%edge_pnormal(j)%x, f%edge_pnormal(j)%y, f%edge_pnormal(j)%z])
+      enddo
+   enddo
+   c = s%get_centroid()
+   call hash_add(h, [s%get_volume(), c%x, c%y, c%z])
+   call grid_points(s, 12_I4P, pts, lo, hi)
+   allocate(d(size(pts)), cp(3, size(pts)), nr(3, size(pts)))
+   if (curvature) then
+      allocate(k(2, size(pts)), dd(3, 2, size(pts)))
+      call s%query_many(points=pts, distances=d, closest_points=cp, normals=nr, principal_curvatures=k, &
+                        principal_directions=dd)
+      call hash_add(h, k) ; call hash_add(h, dd)
+   else
+      call s%query_many(points=pts, distances=d, closest_points=cp, normals=nr)
+   endif
+   call hash_add(h, d) ; call hash_add(h, cp) ; call hash_add(h, nr)
+   call s%distance_many(points=pts, distances=d, is_signed=.true., sign_algorithm=SIGN_FAST_WINDING_NUMBER, &
+                        is_square_root=.true.)
+   call hash_add(h, d)
+   endsubroutine hash_deformed
+
+   subroutine k_update(s, label, curvature, nrep)
+   !< `update_vertices` of a twisted copy (30 degrees about z over the height), the shape operator rebuilt if
+   !< `curvature`; each repetition on a fresh copy of `s` (the copy not timed).
+   type(surface_stl_object), intent(in) :: s         !< Surface (analyzed).
+   character(*),             intent(in) :: label     !< Surface label.
+   logical,                  intent(in) :: curvature !< Build the shape operator first.
+   integer(I4P),             intent(in) :: nrep      !< Repetitions.
+   type(surface_stl_object)             :: w, base   !< Work copy, start.
+   type(vector_R8P)                     :: v         !< Vertex.
+   real(R8P), allocatable               :: p(:,:)    !< Positions.
+   real(R8P)                            :: t(nrep), zlo, zhi, a !< Times, height, angle.
+   type(hash_t)                         :: h(0:nrep) !< Hashes.
+   integer(I8P)                         :: c0        !< Clock.
+   integer(I4P)                         :: r, i, nv, st !< Counters, status.
+   character(64)                        :: sz        !< Size.
+   character(28)                        :: kn        !< Kernel.
+
+   base = s
+   if (curvature) call base%build_curvature
+   associate(pool => base%get_vertex_pool())
+      nv = pool%vertex_count() ; allocate(p(3, nv))
+      do i = 1, nv
+         v = pool%coord(i) ; p(:, i) = [v%x, v%y, v%z]
+      enddo
+   endassociate
+   zlo = minval(p(3, :)) ; zhi = maxval(p(3, :))
+   do i = 1, nv
+      a = (PI / 6._R8P) * (p(3, i) - zlo) / (zhi - zlo)
+      p(1:2, i) = [cos(a) * p(1, i) - sin(a) * p(2, i), sin(a) * p(1, i) + cos(a) * p(2, i)]
+   enddo
+   do r = 0, nrep
+      w = base
+      c0 = tic()
+      call w%update_vertices(p, status=st)
+      if (r > 0) t(r) = toc(c0)
+      call hash_add(h(r), st) ; call hash_deformed(h(r), w, curvature)
+   enddo
+   kn = 'update_vertices' ; if (curvature) kn = 'update_vertices.curvature'
+   write(sz, '(A,1X,I0,A,I0,A)') label, s%get_facets_number(), ' facets, ', nv, ' vertices'
+   call report('deforming', kn, sz, int(nv, I8P), t, h)
+   endsubroutine k_update
+
+   subroutine k_analyze(s, label, nrep)
+   !< `analyze` of a fresh copy of `s` (the copy not timed).
+   type(surface_stl_object), intent(in) :: s         !< Surface (analyzed).
+   character(*),             intent(in) :: label     !< Surface label.
+   integer(I4P),             intent(in) :: nrep      !< Repetitions.
+   type(surface_stl_object)             :: w         !< Work copy.
+   real(R8P)                            :: t(nrep)   !< Times.
+   type(hash_t)                         :: h(0:nrep) !< Hashes.
+   integer(I8P)                         :: c0        !< Clock.
+   integer(I4P)                         :: r         !< Counter.
+   character(64)                        :: sz        !< Size.
+
+   do r = 0, nrep
+      w = s
+      c0 = tic()
+      call w%analyze
+      if (r > 0) t(r) = toc(c0)
+      call hash_deformed(h(r), w, .false.)
+   enddo
+   write(sz, '(A,1X,I0,A)') label, s%get_facets_number(), ' facets'
+   call report('deforming', 'analyze', sz, int(s%get_facets_number(), I8P), t, h)
+   endsubroutine k_analyze
+
    ! ---------------------------------------------------------------------------------------------------------- overset
    subroutine cylinder_assembly(m, blocks)
    !< The cylinder O-grid (32m x 12m cells, wall inside, overlap outside) in a (40m)^2 Cartesian background.
@@ -1093,6 +1198,13 @@ endif
 if (want('processing')) then
    call k_remesh('src/tests/dragon.stl', 'dragon', nrep)
    call k_decimate('src/tests/dragon.stl', 'dragon', nrep)
+endif
+if (want('deforming')) then
+   if (dragon_fine%get_facets_number() == 0) &
+      call dragon_fine%load_from_file(file_name='src/tests/dragon-fine.stl', guess_format=.true.)
+   call k_update(dragon_fine, 'dragon-fine', .false., nrep)
+   call k_update(dragon_fine, 'dragon-fine', .true., nrep)
+   call k_analyze(dragon_fine, 'dragon-fine', nrep)
 endif
 if (want('overset')) then
    call k_overset_2d(16_I4P, nrep)

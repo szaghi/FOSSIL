@@ -173,8 +173,9 @@ linux-bare toolchain). The ubuntu-26.04 runners install amd64v3 packages: their 
 43194838880); the image's gfortran targets baseline x86-64 (no FMA), and `-ffp-contract=off` guards any other. Every `tests-*` mode excludes `src/tests/validation/`. `fobis clean` leaves stale executables of
 moved sources in `exe/`: delete them by hand, or `run_tests.sh` runs them.
 
-Performance (issue #94): `fossil_val_perf` (validation) times 24 kernels (query batches, body distance, cut cells,
-swept cells, CCD, remesh/decimate, overset), each line with t_min / t_median of N repetitions after a warm-up and a
+Performance (issue #94): `fossil_val_perf` (validation) times 27 kernels (query batches, body distance, cut cells,
+swept cells, CCD, remesh/decimate, overset, and since #126 `update_vertices` with and without the shape operator and
+`analyze` on dragon-fine), each line with t_min / t_median of N repetitions after a warm-up and a
 64-bit hash of the outputs' bits. `scripts/run_perf.sh NAME` writes the named baseline
 `src/tests/validation/perf/NAME.txt` (one thread; an existing name is refused: baselines are never overwritten);
 `scripts/run_perf.sh --compare A B` prints the speed-ups and fails on any hash difference. A performance change must

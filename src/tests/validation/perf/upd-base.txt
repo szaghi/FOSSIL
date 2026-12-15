@@ -1,0 +1,37 @@
+# FOSSIL performance bench (issue #94): fossil_val_perf
+# commit:      3de522e+dirty
+# host:        adam
+# compiler:    GCC version 16.2.0
+# flags:       -cpp -I exe-validation/mod -imultiarch x86_64-linux-gnu -mtune=generic -march=x86-64 -O2 -frealloc-lhs -ffp-contract=off -J exe-validation/mod -fpre-include=/usr/include/finclude/x86_64-linux-gnu/math-vector-fortran.h
+# date:        2026-12-15 06:47
+# repetitions: 5 timed after one warm-up; wall clock (system_clock int64), one thread
+# group      kernel                       problem size                                              items    t_min[s] t_median[s]  t_min/item hash
+queries      distance_many                dragon-fine 24318 facets, 32^3 pts                        32768  1.5895E-01  1.6100E-01  4.8508E-06 76DF9F63334F0983
+queries      query_many                   dragon-fine 24318 facets, 32^3 pts                        32768  1.5775E-01  1.5915E-01  4.8142E-06 52FB9EA454893CDF
+queries      box_classify_many            dragon-fine 24318 facets, 32^3 boxes                      32768  6.6534E-01  6.7107E-01  2.0305E-05 6C5FB2646B6A2CAC
+queries      curve.distance_many          ellipse 4096 segments, 512^2 pts                         262144  1.1307E-01  1.1314E-01  4.3134E-07 79B6BC6815BB004C
+body         distance_to.cubes            cube vs cube, 12 facets each, 20000 poses                 20000  2.7559E-01  2.7767E-01  1.3779E-05 4CD662321ED71923
+body         distance_to.large            dragon-fine 24318 facets vs copy, 20 poses                   20  2.4478E-02  2.5202E-02  1.2239E-03 6F465E4445A5EDF7
+cut          cut_cells_2d                 ellipse 1024 segments, 512^2 cells (1340 cut)              1340  1.6900E-02  1.7376E-02  1.2612E-05 5C004792371A9D5E
+cut          cut_cells_3d                 mc sphere 2972 facets, 48^3 cells (7532 cut)               7532  7.4244E-02  7.5083E-02  9.8571E-06 56BD23F9176E58F5
+cut          cut_cells_3d.links           mc sphere 2972 facets, 48^3 cells (7532 cut)               7532  9.1599E-02  9.2189E-02  1.2161E-05 13E853765823B361
+swept        swept_cells_2d.translation   ellipse 256 segments, 128^2 cells, 1 step                     1  2.3479E-02  2.4135E-02  2.3479E-02 156ED6DB37420C12
+swept        swept_cells_2d.rotation      ellipse 256 segments, 64^2 cells, 1 step                      1  3.5147E-02  3.5732E-02  3.5147E-02 2C8DECD3188756C5
+swept        swept_cells_3d.translation   cone 62 facets, 16^3 cells, 1 step                            1  2.2281E-01  2.2476E-01  2.2281E-01 70A62DDC5DE8AA79
+swept        swept_cells_3d.rotation      cone 62 facets, 8^3 cells, 1 step                             1  2.0036E-01  2.0334E-01  2.0036E-01 7D70379212EC342B
+ccd          time_of_impact               bunny 5000 vs dragon 2000, 121 steps                          8  4.6455E-02  4.7590E-02  5.8068E-03 1923A18F304E8DE7
+ccd          time_of_impact.sliding       sliding cubes, gap 16 tol, plain, 1000 steps               1000  1.9861E-02  2.0065E-02  1.9861E-05 58146D0574512274
+ccd          curve.time_of_impact         ellipses 256 segments, 159 steps                             16  2.2569E-02  2.2974E-02  1.4105E-03 0AF903742F3CC52C
+processing   isotropic_remesh             dragon 6588 facets -> 11112, defaults                      6588  1.3323E+00  1.3525E+00  2.0223E-04 07E1F8006377E293
+processing   decimate                     dragon 6588 facets -> 1646                                 6588  1.4463E-01  1.5312E-01  2.1954E-05 128201FF5D9F0562
+deforming    update_vertices              dragon-fine 24318 facets, 12165 vertices                  12165  2.6561E-02  2.6644E-02  2.1834E-06 2F4F479E61F8CF89
+deforming    update_vertices.curvature    dragon-fine 24318 facets, 12165 vertices                  12165  5.3429E-02  5.5379E-02  4.3920E-06 0EFDAB9C71FC7945
+deforming    analyze                      dragon-fine 24318 facets                                  24318  9.4636E-02  9.8306E-02  3.8916E-06 04C3459C4DEA31DA
+overset      overset_2d.holes             cylinder O 512x192 + 640^2 cells                         509890  2.7044E-01  2.7716E-01  5.3038E-07 1F73AC071399EDC9
+overset      overset_2d.donors            cylinder O 512x192 + 640^2 cells                         509890  5.8593E-02  6.0348E-02  1.1491E-07 577B964D76242D89
+overset      overset_2d.classify          cylinder O 512x192 + 640^2 cells                         509890  5.3204E-02  5.4740E-02  1.0434E-07 2BA9A84C63B14C85
+overset      overset_3d.holes             sphere shell 64x32x16 + 48^3 cells                       154114  1.0718E+00  1.0871E+00  6.9545E-06 7732640155A8BE48
+overset      overset_3d.donors            sphere shell 64x32x16 + 48^3 cells                       154114  7.7235E-02  8.1907E-02  5.0115E-07 1B35859B020E7C8A
+overset      overset_3d.classify          sphere shell 64x32x16 + 48^3 cells                       154114  3.9631E-02  4.2003E-02  2.5716E-07 1483268312D64028
+# total:     52.0 s
+Are all tests passed? T
