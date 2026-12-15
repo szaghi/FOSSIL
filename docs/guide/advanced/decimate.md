@@ -241,6 +241,22 @@ collapse is refused: their counts and distances are the ones before. The cost of
 +60 % of a decimation of the dragon (0.09 to 0.22 s) and +6 % on the
 bunny; without `max_error` none of it runs.
 
+**The other side is yours to check.** `max_error` certifies how far the
+result strays from the input, h(result, input). How far the input strays
+from the result, h(input, result), is what grows when a feature
+disappears. The plane cost keeps it small, but nothing certifies it.
+Measure it with
+[`deviation`](/guide/advanced/surface-deviation), called from the input:
+
+<<< @/examples/snippets/ref_decimate-sides.f90
+
+On the dragon at `max_error` = 1e-2 of its diagonal, both sides end
+below `max_error` (last lines of the output under [Example](#example)).
+If the second exceeds your tolerance, decimate again with a smaller
+`max_error`. Certifying both sides, or offering the certificate without
+the plane cost, was decided against in
+[#124](https://github.com/szaghi/FOSSIL/issues/124).
+
 With `max_error`, the open edges of the input (one facet) get
 constraint planes too (through the edge, perpendicular to its facet):
 without them a vertex of an open edge slides along its plane for free

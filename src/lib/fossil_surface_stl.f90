@@ -4995,7 +4995,8 @@ contains
    !< input's AABB tree, else it is skipped and the loop goes on. The loop still stops with DEC_STATUS_NO_PROGRESS when
    !< the cheapest collapse moves its vertex farther than max_error from one of the input planes it carries (the square
    !< root of the quadric error): no bound itself, but the guard of the other side, the input within max_error of the
-   !< result, which is not certified (a fold or a thin fin of the input can go).
+   !< result, which is not certified (a fold or a thin fin of the input can go): measure it from the input,
+   !< `call input%deviation(other=result, upper=...)`.
    !<
    !< Pre-condition: `self` must have been analyzed (i.e. `vertex_id` and
    !< `fcon_edge` populated). All public construction paths
