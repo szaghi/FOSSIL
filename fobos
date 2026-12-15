@@ -41,7 +41,7 @@ modes = shared-gnu static-gnu shared-gnu-debug static-gnu-debug
 # Requires nvfortran >= 26.9 (validated on 26.9; 26.1 is no longer supported).
 # The default varset is local_gnu, a no-op placeholder, so every existing
 # GNU/Intel mode is completely unaffected. $NVF_CC mirrors ADAM's local_nvf
-# (cc89); override it for a different GPU, e.g. cc80 for A100.
+# (cc89); override it for a different GPU, e.g. cc80 for A30/A100.
 [varsets]
 default = local_gnu
 

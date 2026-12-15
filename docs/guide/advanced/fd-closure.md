@@ -257,8 +257,9 @@ RTX 4070 that no other job was using, one core of an i9-13900KF; indicative, one
 In 3-D the resident call is bound by its kernels: at 128³ the probes and their visibility take 39 % of it, the two
 closest-point queries (ghosts and ILW crossings) 28 %, the ILW crossings 23 % and the node states 9 % (Nsight
 Systems); everything else, the refitted tree of a posed body included, under 1 % (a posed call costs 0-7 % more, with
-other ghosts). These are double-precision traversals with exact predicates, and the RTX 4070 runs FP64 at 1/64 of its
-FP32 rate (data-centre GPUs at 1/2). Copying the table back (122 MB at 128³) adds about 30 ms. At 16³ the GPU is not
+other ghosts). FP64 throughput is not the limit: an A30, with over ten times as much, takes 0.142 s at 128³ against
+0.191 s for the RTX 4070 on the same source
+([both GPUs](/guide/advanced/device-distance#an-rtx-4070-and-an-a30)). Copying the table back (122 MB at 128³) adds about 30 ms. At 16³ the GPU is not
 faster: 535 ghosts give too few threads, and each one walks the tree alone. In 2-D the kernels take under 1 ms of a
 1024² call; the rest is host work and transfer latency, so the device wins from 256² lines (the disc, 2.6×) and is
 slower at 64².

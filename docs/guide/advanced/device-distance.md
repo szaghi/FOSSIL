@@ -229,7 +229,7 @@ fobis build --mode static-nvidia --varset local_nvf
 ```
 
 The `local_nvf` varset sets the GPU compute capability (`$NVF_CC`, default
-`cc89`; use `cc80` for A100). nvfortran **26.9 or newer** is required. See
+`cc89`, the RTX 40 series; use `cc80` for an A30 or A100). nvfortran **26.9 or newer** is required. See
 [Installation](/guide/installation).
 
 Under every other build (gfortran, Intel) the OpenACC directives are inert
@@ -291,9 +291,49 @@ How to read these numbers:
   multi-core CPU the GPU margin is smaller, and on small batches it can
   vanish: the speedup grows with the number of query points because the
   fixed launch and transfer cost is amortized.
-- The RTX 4070 is a consumer GPU, with an FP64 rate of 1/64 of FP32. The
-  kernel is FP64 throughout, so a data-centre GPU (A100, H100) should do
-  better. That has not been measured.
+- The RTX 4070 is a consumer GPU, with an FP64 rate of 1/64 of FP32, and
+  the kernel is FP64 throughout. A data-centre GPU with an FP64 rate of
+  1/2 still runs this batch no faster:
+  [An RTX 4070 and an A30](#an-rtx-4070-and-an-a30).
+
+### An RTX 4070 and an A30
+
+The same source (v3.4.0), compiler (nvfortran 26.9) and flags on two machines
+([#128](https://github.com/szaghi/FOSSIL/issues/128)): a consumer RTX 4070 (FP64 at 1/64 of FP32) under WSL2 with a Core
+i9-13900KF, and a data-centre A30 (FP64 at 1/2, CUDA 12.9, driver 545) with a Xeon Gold 6338 at 2 GHz. Every device
+result equals the host's bit for bit on both. Device times in seconds, the body dragon-fine unless named; the last
+column is above 1 where the A30 is faster:
+
+| Device call | RTX 4070 | A30 | RTX / A30 |
+|---|---|---|---|
+| **Kernel-bound calls** | | | |
+| box tags, sphere, 64³ cells | 0.579 | 0.127 | 4.6 |
+| block location, 50 000 points, with copies | 0.023–0.030 | 0.0046 | 4.9–6.5 |
+| winding-number batch, 32³ points | 0.345 | 0.121 | 2.8 |
+| `segments_visible`, 10⁶ segments, resident | 0.488 | 0.307 | 1.6 |
+| closure table, 128³ lines, resident | 0.191 | 0.142 | 1.3 |
+| closure table, 64³ lines, resident | 0.071 | 0.056 | 1.3 |
+| signed distance batch, 32³ points | 0.035 | 0.041 | 0.86 |
+| **Calls with a large host share** | | | |
+| swept cells, Gauss, sphere, 64³ | 0.827 | 0.937 | 0.88 |
+| cut cells + links, sphere, 128³, resident | 0.165 | 0.277 | 0.60 |
+| cut cells + links, cone, 128³, resident | 0.238 | 0.490 | 0.49 |
+| 2-D closure table, NACA 0012, 1024² lines, resident | 0.0061 | 0.0318 | 0.19 |
+| 2-D closure table, disc with a hole, 1024² lines, resident | 0.0046 | 0.0187 | 0.24 |
+| **One CPU core, for scale** | | | |
+| signed distance loop, 32³ points | 0.274 | 0.461 | 0.60 |
+| closure table, 128³ lines | 2.79 | 5.02 | 0.56 |
+
+- **FP64 throughput is not what limits these kernels.** The A30 has over ten times the RTX 4070's, and the closure
+  table gains 1.3×. They are tree traversals with branches and irregular reads. Which of the two dominates has not been
+  profiled.
+- **The host matters as much as the GPU.** The cut and swept cells build candidates, events and slices on one host core,
+  and the Xeon core takes 1.7–1.8 times as long as the i9 core. The A30 loses there.
+- **The 2-D closure is the worst case.** On the RTX machine its kernels take under 1 ms of the call; the rest is host
+  work and transfer latency ([fd-closure](/guide/advanced/fd-closure#resident-use-on-the-device)). The A30 still beats
+  its own host core, 1.8× (NACA 0012) and 4.9× (disc).
+- Best of 5 after a warm-up, except the two distance batches and the block location (one call). The RTX machine was
+  shared with light work; the batch repeated within 8 % in three runs.
 
 ### Fast-winding-number sign
 
@@ -446,7 +486,7 @@ on present arrays (`query_points_present`; curves `query_present`), the probe an
 the feet and the ILW crossings, without a round trip to the host between the stages. A posed surface is not moved: the
 call places the vertices and refits a copy of the SAH BVH on the device. Every field equals the host's bit for bit; the
 GPU bench lines `closure device vs serial mismatches` must be 0. On an RTX 4070 the resident table of 128³ lines
-(112 001 ghosts around dragon-fine) takes 0.18 s against 2.6 s on one CPU core, bound by double-precision kernels; at
+(112 001 ghosts around dragon-fine) takes 0.18 s against 2.6 s on one CPU core; at
 16³ the device is not faster. See [resident use on the device](/guide/advanced/fd-closure#resident-use-on-the-device).
 
 A deforming body (#125) runs the same table each stage after `update_vertices` on the mapped body (the update refreshes

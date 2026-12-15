@@ -158,6 +158,9 @@ batches.
   geometry and, on dense meshes, the tags take most of the device step. A 2-D step gains nothing (0.84-1.01x):
   its swept faces are host work. The table is in the
   [GPU reference](/guide/advanced/device-distance#a-moving-body-time-step).
+- A data-centre GPU is not faster across the board: an A30 gains 1.3-6x on most calls that stay on the device and
+  loses on those with much host work, where its slower CPU core counts
+  ([the same benches on both](/guide/advanced/device-distance#an-rtx-4070-and-an-a30)).
 
 <<< @/examples/output/tut16c.ansi{ansi}
 
@@ -167,7 +170,7 @@ batches.
 
 On a GPU, build FOSSIL with nvfortran 26.9 or later (NVIDIA HPC SDK). The `static-nvidia` mode builds the library,
 `tests-nvidia` the distance benchmark; the `local_nvf` varset sets the compute capability (`cc89` by default, edit
-`$NVF_CC` for another GPU, e.g. `cc80` for an A100):
+`$NVF_CC` for another GPU, e.g. `cc80` for an A30 or A100):
 
 ```bash
 fobis build --mode static-nvidia --varset local_nvf

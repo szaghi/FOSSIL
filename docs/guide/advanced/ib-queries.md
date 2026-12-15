@@ -332,8 +332,9 @@ take 2.3-2.4 s on the bunny and dragon-fine, 0.3-1.6 s on the cubes and the wing
 On an RTX 4070 (nvfortran 26.9), 10^6 segments on dragon-fine, from the bench points to random points of its box,
 take 1.58 s on the host, 0.49 s on the device copied and 0.49 s resident (`fossil_test_distance_bench`, timing
 tables). These segments cross the whole box, which makes them longer than cloud segments. Copied equals resident, so the copies
-cost nothing next to the traversal. The exact crossing test is FP64, which this consumer card runs at 1/64 of its FP32
-rate; a data-centre GPU should do better, but that has not been measured.
+cost nothing next to the traversal. On an A30 the same batch takes 0.31 s resident, 1.6× faster, although its FP64
+throughput is over ten times higher
+([both GPUs](/guide/advanced/device-distance#an-rtx-4070-and-an-a30)).
 
 ![two unit cubes 0.2 apart, seen from the side of the gap: a foot point on the face x = 1 of the first cube and the fluid nodes of a grid of spacing 0.1 within 5h of it, each joined to the foot point; teal where the segment crosses no facet, ember where it passes through one of the cubes](../../examples/images/ref-ib-queries-segments.svg){.fossil-figure}
 

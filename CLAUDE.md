@@ -82,7 +82,7 @@ Device-code rules (issue #20; see the comments in the named files):
   pointer` in a posed merge). Use an allocatable component (`vertex_nearby(:)`). Reproducer: issue #101, item 15.
 
 The `local_nvf` varset supplies `$NVF_CC` (GPU compute capability, default
-`cc89`); override for a different GPU (`cc80` for A100/V100). The default
+`cc89`); override for a different GPU (`cc80` for A30/A100; a driver older than CUDA 13 also needs `cc80,cuda12.9`, as on medooza). The default
 varset is `local_gnu`, a no-op placeholder, so every GNU/Intel mode is
 unaffected.
 
