@@ -448,6 +448,20 @@ The sphere, from the validation (Dirichlet; the observed order of the two finest
   velocity of a spinning body at a pose is the rigid field at the faceted foot to the last bit, and differs from the
   rigid field at the true wall point by at most |ω| s (attained in 2-D).
 
+**Deforming bodies** (`fossil_val_deforming_closure`, #125). The body moves its vertices by `update_vertices` each
+stage, 40 stages over one period; the distance is compared with the true pulsating wall, |x| − R(t), and the wall
+velocity from the vertex velocities (`transfer_to_closure`) with R′(t) x_f/|x_f| at the foot. Largest errors over all
+stages and ghosts, R₀ = 0.8, R(t) = R₀ (1 + 0.2 sin 2πt), fixed point lines (3-D 20³, 2-D 64²):
+
+| body | facets / segments | distance error | velocity error | order (distance, velocity) |
+|---|---|---|---|---|
+| icosphere | 320 / 1280 / 5120 | 1.70·10⁻² / 4.35·10⁻³ / 1.09·10⁻³ | 1.48·10⁻² / 4.10·10⁻³ / 9.99·10⁻⁴ | 1.97-1.99, 1.85-2.04 |
+| circle | 64 / 128 / 256 | 1.16·10⁻³ / 2.89·10⁻⁴ / 7.23·10⁻⁵ | 1.17·10⁻³ / 3.03·10⁻⁴ / 7.48·10⁻⁵ | 2.00, 1.95-2.02 |
+
+Both errors are the facets' sag, O(h_s²): the deformation adds none. At every tenth stage the table equals the one
+of the same facets built from scratch; the only differences (13 values of the 256-gon) are ties, ghosts on a mirror
+line of the polygon whose two feet are mirror images at the same distance.
+
 ## Example
 
 The NACA 0012 section (the wing cut at z = 0.5, chord from −0.25 to 0.75) on cell-centred lines of spacing chord/64,

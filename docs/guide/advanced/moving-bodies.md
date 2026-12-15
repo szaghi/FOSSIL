@@ -623,6 +623,19 @@ and a refusal.
 
 <<< @/examples/output/ref_deforming.ansi{ansi}
 
+A deforming body in a solver's loop: the sphere pulsates over one period in 12 stages, and each stage updates the
+vertices, builds the closure table on fixed point lines and interpolates the vertex velocities at the feet
+([wall velocity](/guide/advanced/fd-closure#wall-velocity)).
+
+![12 frames of the unit cube's facets on a sphere whose radius pulsates between 0.375 and 0.625: the body translucent, the ghost points below its equator in teal and, at their feet, the wall velocity as ember segments, pointing outward while the body grows and inward while it shrinks](../../examples/images/anim-ref-deforming.svg){.fossil-figure}
+
+<<< @/examples/output/anim-ref-deforming.ansi{ansi}
+
+Over many stages (`fossil_val_deforming_closure`: an icosphere and a circle pulsating, a NACA 0012 heaving and
+cambering, 40 stages each) the closure of the updated body equals the closure of the same facets built from scratch,
+apart from the ties above, and its distance and wall velocity converge at second order in the facet size; see
+[what accuracy to expect](/guide/advanced/fd-closure#what-accuracy-to-expect).
+
 ## Results
 
 | Case | Result |
