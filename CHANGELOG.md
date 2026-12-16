@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.5.0] — 2026-12-16
+### Documentation
+- **boolean**: State the precondition on self-intersecting operands
+
+- **decimate**: Show how to check the uncertified side of max_error
+
+- **api**: Say what pairs= and chunk_cells promise
+
+- **swept**: The cost of the exact 3-D rotation and the path for solvers
+
+- **gpu**: Device timings on an A30 beside the RTX 4070
+
+- **remesh**: Three limits of the default path, and its real run time
+
+- **upgrading**: Say what 3.5.0 changes in the default remesh
+
+
+### Fixed
+- **remesh**: Split every over-long edge on the default path
+
+- **remesh**: Keep the rim of an open surface
+
+
 ## [3.4.0] — 2026-12-15
 ### Added
 - **query**: Bound rich surface and curve batches on CPU and GPU
