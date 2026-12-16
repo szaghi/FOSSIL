@@ -1,0 +1,4 @@
+$ fig_ref_isotropic_remesh_open
+input:    1440 facets, area 3.49798
+remeshed:  322 facets, area 3.50957
+input to result 0.0000, result to input 0.0088 (bound 0.07 L = 0.0112)

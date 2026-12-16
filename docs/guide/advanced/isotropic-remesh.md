@@ -151,6 +151,50 @@ dragon (fine) after 3 at its median edge keeps 0.67 % of its edges above
 `4L/3` (4.97 % before) and has 73 % in the band (62 % before). Default
 remeshes therefore differ from those of v3.4.0.
 
+## Open surfaces
+
+The boundary of an open surface stays where it is. Without
+`preserve_features` its vertices move along the input rim only
+([#129](https://github.com/szaghi/FOSSIL/issues/129)):
+
+- **Fixed vertices.** The corners: the rim turns by more than 30° and the
+  vertex stands off the chord between the points `L/2` before and after
+  it by more than `0.07 L` (a smaller jag is noise). Also the vertices
+  where the number of boundary edges is not 2, those on a non-manifold
+  edge and the ends of [patch](/guide/advanced/patches) boundaries.
+- **The others slide.** A rim edge splits at the point of the input rim
+  halfway between its ends, and collapses to it; the relaxation moves a
+  rim vertex halfway between its two neighbours along the rim. An edge
+  from the rim to the interior collapses onto its rim end.
+- **The bound works both ways.** A change is refused when an input rim
+  vertex would end farther than `0.07 L` from the new rim.
+- **Good facets along the rim.** The flips aim at valence 4 there and
+  never join two rim vertices across the surface, and no collapse may
+  leave a facet less than 10 % of its area vector.
+
+A flat plate with a round hole, remeshed about three times coarser:
+
+<<< @/examples/snippets/fig_ref_isotropic_remesh_open-open.f90
+
+<<< @/examples/output/figref-isotropic-remesh-open.ansi{ansi}
+
+![left, a square plate with a round hole, its facets thin and crowded around the hole; right, the same plate after isotropic_remesh with even triangles about three times larger; the rims, drawn in ember, are the same square and the same circle, now a polygon of 17 chords](../../examples/images/ref-isotropic-remesh-open.svg){.fossil-figure}
+
+The sides and the corners are exact. The hole becomes a polygon with its
+vertices on the input circle, so its area is the circle's less the sag of
+the chords.
+
+Up to v3.4.0 the boundary retreated at every iteration, with
+`REM_STATUS_OK`: the relaxation pulled a rim vertex towards its facets,
+all on one side, and the collapse merged it with an interior vertex at
+their midpoint. The error bound did not see it, because it measures the
+result against the input and not the reverse. A flat unit square of 800
+facets kept 0.77 of its area after 2 iterations at its own spacing and
+0.18 after 10; at three times its spacing, 0.004 after 10. The bunny's
+input lay up to 3.2 L from the result after 5 iterations, and lies within
+0.23 L now. Closed surfaces are not affected, and `preserve_features`
+gives the same remesh as before.
+
 ## API
 
 ```fortran
@@ -275,13 +319,12 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
   7.9 s on the fine dragon (24 318) and 15 s on the bunny (69 451), on
   one core of a Core i9-13900KF. For million-facet meshes consider
   fewer iterations.
-- **An open surface shrinks without `preserve_features`.** The
-  relaxation pulls the vertices of an open boundary inwards at every
-  iteration, and the error bound does not see it, because it measures
-  the result against the input and not the reverse. A flat unit square
-  (800 facets) keeps 0.77 of its area after 2 iterations and 0.18 after
-  10, with `REM_STATUS_OK`. Pass `preserve_features=.true.` on an open
-  surface: the square then keeps its area.
+- **Corners and jags of an open rim keep their edges.** Two corners of
+  a rim are never merged, so a rim with teeth larger than about the
+  error bound keeps them, short edges included: on the ragged scan holes
+  of the bunny 48 % of the rim edges are in the band after 5 iterations,
+  94 % of all edges. With `preserve_features` a curved rim keeps every
+  vertex (only its straight runs coarsen).
 - **Volume drift compounds across iterations and calls.** It shrinks per
   iteration (see the first item) but does not stop: verify it with
   `surface%get_volume()` before and after. Do not use the remesh in

@@ -25,11 +25,16 @@ module fossil_remesh
 !< (default 30°) are marked locked: collapse, flip, and relax all skip
 !< them. Sharp corners and crease edges (cube edges, mechanical CAD
 !< features) are preserved through remeshing.
+!<
+!< Without feature preservation the boundary of an open surface is kept by `fossil_remesh_rim` (issue #129): its vertices
+!< move along the input rim only, within REMESH_ERROR_TOL * L of it both ways.
 
 use fossil_aabb_tree_object, only : aabb_tree_object
 use fossil_facet_object,     only : facet_object
 use fossil_feature_edges,    only : FEATURE_EDGE_DEFAULT_ANGLE, FEATURE_EDGE_NONMANIFOLD, feature_cos, find_feature_edges, &
                                     is_sharp_dihedral
+use fossil_remesh_rim,       only : distance_to_segment, rim_build, rim_grow, rim_is_fixed, rim_merge_apply, rim_merge_plan, &
+                                    rim_relax_plan, rim_split_apply, rim_split_plan, rim_t
 use penf,                    only : I4P, R8P
 use vecfor,                  only : vector_R8P
 
@@ -98,6 +103,7 @@ contains
    integer(I4P)                                                     :: k, ns        !< Split rounds, splits.
    integer(I4P), allocatable                                        :: f_p(:)   !< Patch per facet slot (issue #66).
    logical                                                          :: patched  !< More than one patch.
+   type(rim_t)                                                      :: rim      !< Rim of an open surface (issue #129).
    real(R8P)                                                        :: L
 
    if (present(status)) status = REM_STATUS_OK
@@ -144,6 +150,11 @@ contains
                           preserve_features=preserve_features, &
                           vertex_locked=vertex_locked, f_p=f_p)
 
+   ! Stage 2c: the rim of an open surface (issue #129); inactive, and nothing below changes, on a surface without boundary
+   ! and with preserve_features, which locks the rim itself
+   if (.not. preserve_features) call rim_build(rim=rim, f_v=f_v, vcoord=vcoord, nv=nv, length=L, &
+                                               tolerance=REMESH_ERROR_TOL * L, locked=vertex_locked)
+
    ! Stage 3: outer loop. Steps 3-6 wire split + collapse + flip + relax;
    ! step 7 threads vertex_locked into collapse / flip / relax.
    do it = 1, iterations
@@ -152,7 +163,7 @@ contains
       ! the faces along a crease refused the crease collapses
       do k = 1, SPLIT_ROUNDS
          call apply_split_pass(L=L, f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
-                               nv=nv, nf_alive=nf_alive, f_p=f_p, nsplit=ns)
+                               nv=nv, nf_alive=nf_alive, f_p=f_p, nsplit=ns, rim=rim)
          if (ns == 0_I4P) exit
       enddo
       ! Grow vertex_locked to match the new nv. Midpoints inserted on a sharp
@@ -160,6 +171,7 @@ contains
       ! and lock them, or the relax pass pulls them off the crease and chamfers
       ! every sharp edge (a cube lost 6 % of its area, issue #42).
       call grow_lock(vertex_locked=vertex_locked, new_size=nv)
+      if (rim%active) call rim_grow(rim=rim, n=size(vcoord, dim=2))
       if (preserve_features .or. patched) then
          call build_vertex_lock(f_v=f_v, vcoord=vcoord, nv=nv, preserve_features=preserve_features, &
                                 vertex_locked=new_lock, alive=facet_alive, f_p=f_p)
@@ -176,17 +188,18 @@ contains
       elseif (present(reference_facet) .and. present(reference_tree)) then
          call apply_collapse_pass(L=L, f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
                                   nf_alive=nf_alive, vertex_locked=vertex_locked, &
-                                  reference_facet=reference_facet, reference_tree=reference_tree)
+                                  reference_facet=reference_facet, reference_tree=reference_tree, rim=rim)
       else
          call apply_collapse_pass(L=L, f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
-                                  nf_alive=nf_alive, vertex_locked=vertex_locked)
+                                  nf_alive=nf_alive, vertex_locked=vertex_locked, rim=rim)
       endif
       if (present(reference_facet) .and. present(reference_tree)) then
          call apply_flip_pass(f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, vertex_locked=vertex_locked, &
-                              reference_facet=reference_facet, reference_tree=reference_tree, tolerance=REMESH_ERROR_TOL * L)
+                              reference_facet=reference_facet, reference_tree=reference_tree, tolerance=REMESH_ERROR_TOL * L, &
+                              rim=rim)
       else
          call apply_flip_pass(f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
-                              vertex_locked=vertex_locked)
+                              vertex_locked=vertex_locked, rim=rim)
       endif
       if (present(reference_facet) .and. present(reference_tree) .and. preserve_features) then
          call crease_runs(f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, nv=nv, patched=patched, f_p=f_p, &
@@ -196,9 +209,12 @@ contains
                                  reference_tree=reference_tree, tolerance=REMESH_ERROR_TOL * L)
       endif
       if (present(reference_facet) .and. present(reference_tree)) then
+         if (rim%active) call apply_rim_relax(f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, rim=rim, &
+                                              reference_facet=reference_facet, reference_tree=reference_tree, &
+                                              tolerance=REMESH_ERROR_TOL * L)
          call apply_relax_pass(f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
                                reference_facet=reference_facet, reference_tree=reference_tree, &
-                               vertex_locked=vertex_locked, tolerance=REMESH_ERROR_TOL * L)
+                               vertex_locked=vertex_locked, tolerance=REMESH_ERROR_TOL * L, rim=rim)
       endif
    enddo
 
@@ -833,18 +849,6 @@ contains
    used = 0_I4P
    endfunction high_water
 
-   pure function distance_to_segment(p, a, b) result(d)
-   !< Distance from p to the segment [a, b].
-   real(R8P), intent(in) :: p(3), a(3), b(3) !< Point, segment ends.
-   real(R8P)             :: d                !< Distance.
-   real(R8P)             :: u(3), t          !< Direction, parameter.
-
-   u = b - a
-   t = 0._R8P
-   if (dot_product(u, u) > 0._R8P) t = max(0._R8P, min(1._R8P, dot_product(p - a, u) / dot_product(u, u)))
-   d = norm2(p - a - t * u)
-   endfunction distance_to_segment
-
    pure function edge_index(e, ne, va, vb) result(j)
    !< Index of the edge (min(va, vb), max(va, vb)) in the list e(2, ne) sorted by (low, high), 0 if absent.
    integer(I4P), intent(in) :: e(:, :) !< Edges [2, ne], sorted.
@@ -867,7 +871,7 @@ contains
    enddo
    endfunction edge_index
 
-   subroutine apply_split_pass(L, f_v, vcoord, facet_alive, nv, nf_alive, f_p, nsplit)
+   subroutine apply_split_pass(L, f_v, vcoord, facet_alive, nv, nf_alive, f_p, nsplit, rim)
    !< Walk every alive facet's edges; for each edge longer than 4*L/3, split
    !< by inserting a midpoint vertex and replacing the (up to 2) incident
    !< facets with sub-facets.
@@ -890,9 +894,13 @@ contains
    integer(I4P),              intent(inout) :: nf_alive
    integer(I4P), allocatable, intent(inout), optional :: f_p(:) !< Patch per facet slot (issue #66).
    integer(I4P),              intent(out),   optional :: nsplit       !< Splits made.
+   type(rim_t),               intent(inout), optional :: rim          !< Rim of an open surface (issue #129).
    integer(I4P), allocatable                :: e_v(:, :), e_facets(:, :)
    integer(I4P)                             :: ne, e, va, vb, f1, f2, w1, w2, vm, used
+   integer(I4P)                             :: run, left, right !< Run of a rim edge, its ends along it.
    real(R8P)                                :: thr, dx, dy, dz, len_e
+   real(R8P)                                :: x(3), s   !< New vertex, its arc length on the rim.
+   logical                                  :: on_rim    !< The edge is on the rim.
 
    thr = (4._R8P / 3._R8P) * L
 
@@ -920,11 +928,17 @@ contains
       len_e = sqrt(dx*dx + dy*dy + dz*dz)
       if (len_e <= thr) cycle
       if (present(nsplit)) nsplit = nsplit + 1_I4P
-      call append_vertex(vcoord=vcoord, nv=nv, &
-                         x=0.5_R8P * (vcoord(1, va) + vcoord(1, vb)), &
-                         y=0.5_R8P * (vcoord(2, va) + vcoord(2, vb)), &
-                         z=0.5_R8P * (vcoord(3, va) + vcoord(3, vb)), &
-                         v_idx=vm)
+      x = 0.5_R8P * (vcoord(:, va) + vcoord(:, vb))
+      on_rim = .false.
+      if (present(rim)) on_rim = rim%active .and. f2 == 0_I4P
+      if (on_rim) then ! the new vertex goes onto the input rim, unless it would fold the facet
+         call rim_split_plan(rim=rim, vcoord=vcoord, va=va, vb=vb, run=run, left=left, right=right, s=s, x=x)
+         if (facet_shrinks(f_v=f_v, vcoord=vcoord, f=f1, va=va, vb=va, target=x, fraction=0.5_R8P * SLIVER_FRACTION) .or. &
+             facet_shrinks(f_v=f_v, vcoord=vcoord, f=f1, va=vb, vb=vb, target=x, fraction=0.5_R8P * SLIVER_FRACTION)) &
+            x = 0.5_R8P * (vcoord(:, va) + vcoord(:, vb))
+      endif
+      call append_vertex(vcoord=vcoord, nv=nv, x=x(1), y=x(2), z=x(3), v_idx=vm)
+      if (on_rim) call rim_split_apply(rim=rim, vm=vm, run=run, left=left, right=right, s=s)
       if (f1 > 0_I4P) then
          w1 = facet_apex(f_v=f_v, f=f1, va=va, vb=vb)
          call replace_facet_with_split(f_v=f_v, facet_alive=facet_alive, nf_alive=nf_alive, &
@@ -943,7 +957,7 @@ contains
    ! ===========================================================================
 
    subroutine apply_collapse_pass(L, f_v, vcoord, facet_alive, nf_alive, vertex_locked, reference_facet, reference_tree, &
-                                  slide, redges, nre)
+                                  slide, redges, nre, rim)
    !< Walk every alive edge; for each edge shorter than 4*L/5, attempt the
    !< collapse with normal-flip / duplicate-vertex / non-manifold safety
    !< checks. Vertex `va` (lower id) is kept and moved to the collapse
@@ -963,6 +977,10 @@ contains
    !< With the reference surface, a collapse whose new fan leaves it by more
    !< than REMESH_ERROR_TOL * L is refused (issue #91).
    !<
+   !< With an active `rim` (open surface, issue #129) a rim edge collapses along the input rim (`rim_merge_plan`), and an
+   !< edge with one end on the rim collapses onto that end; no facet around a rim vertex may keep less than
+   !< SLIVER_FRACTION of its area vector (along a straight rim the facets would fold flat onto it).
+   !<
    !< One collapse per vertex per pass (issue #79): a collapse leaves the
    !< incidence lists of its two endpoints stale (they are rebuilt by the
    !< next pass), so an edge with an endpoint already collapsed waits.
@@ -977,6 +995,7 @@ contains
    logical,                   intent(in), optional :: slide(:)           !< Crease vertices sliding along a run.
    integer(I4P),              intent(in), optional :: redges(:, :)       !< Straight run edges, sorted.
    integer(I4P),              intent(in), optional :: nre                !< Their count.
+   type(rim_t),               intent(inout), optional :: rim             !< Rim of an open surface (issue #129).
    integer(I4P), allocatable                :: e_v(:, :), e_facets(:, :)
    integer(I4P), allocatable                :: v2f_count(:), v2f(:, :)
    integer(I4P)                             :: kr, k2
@@ -985,10 +1004,13 @@ contains
    real(R8P)                                :: thr, dx, dy, dz, len_e
    real(R8P)                                :: target(3)
    logical                                  :: lock_va, lock_vb, collapsed, slide_va, slide_vb
+   logical                                  :: has_rim, possible !< Open surface, rim collapse allowed.
+   real(R8P)                                :: s                 !< Arc length on the rim.
    logical,      allocatable                :: on_boundary(:), touched(:)
 
    thr = (4._R8P / 5._R8P) * L
    if (present(slide)) min_fraction = SLIVER_FRACTION ! an unallocated allocatable is an absent optional actual
+   has_rim = .false. ; if (present(rim)) has_rim = rim%active
 
    nv = size(vcoord, dim=2)
    allocate(v2f_count(nv), source=0_I4P)
@@ -1004,6 +1026,29 @@ contains
       endif
    enddo
 
+   if (has_rim) then ! the rim edges first: to their middle along the rim, or to either end (issue #129)
+      do e = 1, ne
+         if (e_facets(2, e) /= 0_I4P) cycle
+         if (touched(e_v(1, e)) .or. touched(e_v(2, e))) cycle
+         if (norm2(vcoord(:, e_v(1, e)) - vcoord(:, e_v(2, e))) >= thr) cycle
+         do k2 = 1, 3
+            call rim_merge_plan(rim=rim, vcoord=vcoord, va=e_v(1, e), vb=e_v(2, e), attempt=k2, keep=va, remove=vb, &
+                                s=s, x=target, possible=possible)
+            if (.not. possible) cycle
+            call try_collapse_edge(va=va, vb=vb, f1=e_facets(1, e), f2=0_I4P, target=target, &
+                                   f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
+                                   v2f=v2f, v2f_count=v2f_count, nf_alive=nf_alive, &
+                                   on_boundary=on_boundary, high=(4._R8P / 3._R8P) * L, collapsed=collapsed, &
+                                   reference_facet=reference_facet, reference_tree=reference_tree, &
+                                   tolerance=REMESH_ERROR_TOL * L, min_fraction=SLIVER_FRACTION, along_rim=.true.)
+            if (.not. collapsed) cycle
+            call rim_merge_apply(rim=rim, keep=va, remove=vb, s=s)
+            touched(va) = .true. ; touched(vb) = .true.
+            exit
+         enddo
+      enddo
+   endif
+
    do e = 1, ne
       va = e_v(1, e) ; vb = e_v(2, e)
       if (touched(va) .or. touched(vb)) cycle
@@ -1016,12 +1061,20 @@ contains
       dz = vcoord(3, va) - vcoord(3, vb)
       len_e = sqrt(dx*dx + dy*dy + dz*dz)
       if (len_e >= thr) cycle
+      if (has_rim) then
+         if (f2 == 0_I4P) cycle ! done
+         if (allocated(min_fraction)) deallocate(min_fraction)
+         if (rim%on(va) .or. rim%on(vb)) min_fraction = SLIVER_FRACTION
+      endif
       kr = 0_I4P ; if (present(redges)) kr = edge_index(redges, nre, va, vb)
       ! Lock-aware target choice.
       lock_va = (va <= size(vertex_locked))
       if (lock_va) lock_va = vertex_locked(va)
       lock_vb = (vb <= size(vertex_locked))
       if (lock_vb) lock_vb = vertex_locked(vb)
+      if (has_rim) then ! an interior edge: its end on the rim stays
+         lock_va = lock_va .or. rim%on(va) ; lock_vb = lock_vb .or. rim%on(vb)
+      endif
       slide_va = .false. ; slide_vb = .false.
       if (lock_va .and. lock_vb .and. present(slide)) then ! along a straight crease run (issue #92 WP5 c)
          if (kr > 0_I4P) then
@@ -1105,7 +1158,7 @@ contains
 
    subroutine try_collapse_edge(va, vb, f1, f2, target, &
                                  f_v, vcoord, facet_alive, v2f, v2f_count, nf_alive, on_boundary, high, &
-                                 collapsed, reference_facet, reference_tree, tolerance, min_fraction)
+                                 collapsed, reference_facet, reference_tree, tolerance, min_fraction, along_rim)
    !< Attempt to collapse edge (va, vb) to position `target`. Runs the
    !< topological checks (the edge has exactly its facets f1, f2; not an
    !< interior edge between two boundary vertices; not a tetrahedron; the
@@ -1133,6 +1186,8 @@ contains
    real(R8P),              intent(in), optional :: tolerance          !< Largest distance of the new fan from the input.
    real(R8P),              intent(in), optional :: min_fraction       !< A facet of the new fan must keep this fraction
                                                                       !< of its area vector (no slivers, WP5 c).
+   logical,                intent(in), optional :: along_rim          !< A rim edge of an open surface (issue #129).
+   logical                             :: closed_test                 !< Topology 3 applies.
    integer(I4P)                        :: i, f, j, k, w, w1, w2, na, nb
    logical                             :: would_flip, would_dup, would_nonmanifold
 
@@ -1159,7 +1214,12 @@ contains
    do i = 1, v2f_count(vb)
       if (facet_alive(v2f(i, vb))) nb = nb + 1
    enddo
-   if (na <= 3_I4P .and. nb <= 3_I4P) return
+   closed_test = .true. ; if (present(along_rim)) closed_test = .not. along_rim
+   if (closed_test) then
+      if (na <= 3_I4P .and. nb <= 3_I4P) return
+   else ! a regular rim vertex has 3 facets: only a facet alone cannot lose its edge (issue #129)
+      if (na <= 1_I4P .and. nb <= 1_I4P) return
+   endif
    ! The apexes of the two collapsing facets: the only vertices va and vb may share (issue #79).
    w1 = facet_apex(f_v=f_v, f=f1, va=va, vb=vb)
    w2 = 0_I4P ; if (f2 > 0_I4P) w2 = facet_apex(f_v=f_v, f=f2, va=va, vb=vb)
@@ -1405,7 +1465,7 @@ contains
    ! Step 5: edge flip pass
    ! ===========================================================================
 
-   subroutine apply_flip_pass(f_v, vcoord, facet_alive, vertex_locked, reference_facet, reference_tree, tolerance)
+   subroutine apply_flip_pass(f_v, vcoord, facet_alive, vertex_locked, reference_facet, reference_tree, tolerance, rim)
    !< Walk every interior edge (one shared by exactly 2 facets); flip the
    !< diagonal of the resulting quad if doing so reduces the total deviation
    !< from the target valence (6 for interior vertices) AND the post-flip
@@ -1416,6 +1476,9 @@ contains
    !< AND, with the reference surface, the two new facets stay within
    !< `tolerance` of it, unless the old ones did not (issue #91: a flip across
    !< a crease cuts it).
+   !<
+   !< With an active `rim` (open surface, issue #129) the target valence of a rim vertex is 4, and no flip joins two rim
+   !< vertices by an interior edge (a facet with all its vertices on the rim, flat on a straight one).
    !<
    !< Convention for the flip: edge `(va, vb)` shared by facets `f1` and
    !< `f2` with apexes `w1` and `w2` becomes edge `(w1, w2)`; the new facets
@@ -1437,7 +1500,9 @@ contains
    type(facet_object),     intent(in), optional :: reference_facet(:) !< Input surface (error bound, issue #91).
    type(aabb_tree_object), intent(in), optional :: reference_tree     !< Its AABB tree.
    real(R8P),              intent(in), optional :: tolerance          !< Error bound.
+   type(rim_t),            intent(in), optional :: rim                !< Rim of an open surface (issue #129).
    integer(I4P), allocatable   :: e_v(:, :), e_facets(:, :), valence(:)
+   integer(I4P), allocatable   :: want(:) !< Target valence of a vertex.
    integer(I4P), allocatable   :: new_edges(:, :)
    integer(I4P)                :: n_new
    integer(I4P)                :: ne, e, va, vb, f1, f2, w1, w2, nv
@@ -1448,6 +1513,12 @@ contains
    call build_edges_with_facets(f_v=f_v, facet_alive=facet_alive, &
                                  e_v=e_v, e_facets=e_facets, ne=ne)
    call compute_valences(e_v=e_v, ne=ne, nv=nv, valence=valence)
+   allocate(want(nv), source=6_I4P)
+   if (present(rim)) then
+      if (rim%active) then
+         where (rim%on(1:nv)) want = 4_I4P
+      endif
+   endif
    ! Side list of edges created this pass. Worst case 1 per scanned edge.
    allocate(new_edges(2, ne), source=0_I4P)
    n_new = 0_I4P
@@ -1473,13 +1544,14 @@ contains
       if (w1 <= size(vertex_locked)) any_locked = any_locked .or. vertex_locked(w1)
       if (w2 <= size(vertex_locked)) any_locked = any_locked .or. vertex_locked(w2)
       if (any_locked) cycle
+      if (want(w1) == 4_I4P .and. want(w2) == 4_I4P) cycle ! two rim vertices
       if (edge_exists(e_v=e_v, ne=ne, va=w1, vb=w2)) cycle
       if (edge_exists(e_v=new_edges, ne=n_new, va=w1, vb=w2)) cycle
 
-      dev_before = abs(valence(va) - 6) + abs(valence(vb) - 6) + &
-                   abs(valence(w1) - 6) + abs(valence(w2) - 6)
-      dev_after  = abs(valence(va) - 1 - 6) + abs(valence(vb) - 1 - 6) + &
-                   abs(valence(w1) + 1 - 6) + abs(valence(w2) + 1 - 6)
+      dev_before = abs(valence(va) - want(va)) + abs(valence(vb) - want(vb)) + &
+                   abs(valence(w1) - want(w1)) + abs(valence(w2) - want(w2))
+      dev_after  = abs(valence(va) - 1 - want(va)) + abs(valence(vb) - 1 - want(vb)) + &
+                   abs(valence(w1) + 1 - want(w1)) + abs(valence(w2) + 1 - want(w2))
       if (dev_after >= dev_before) cycle
       if (flip_would_break(va=va, vb=vb, w1=w1, w2=w2, f1=f1, f2=f2, &
                             f_v=f_v, vcoord=vcoord)) cycle
@@ -1578,14 +1650,15 @@ contains
    ! Step 6: tangential relaxation + projection
    ! ===========================================================================
 
-   subroutine apply_relax_pass(f_v, vcoord, facet_alive, reference_facet, reference_tree, vertex_locked, tolerance)
+   subroutine apply_relax_pass(f_v, vcoord, facet_alive, reference_facet, reference_tree, vertex_locked, tolerance, rim)
    !< For each non-locked vertex: the area-weighted centroid of its incident-facet centroids,
    !<   c = sum_f area(f) * centroid(f) / sum_f area(f),
    !< gives the update c - v; its component along the vertex normal n (sum of the incident area vectors) is dropped
    !< (tangential relaxation, Botsch & Kobbelt 2004, issue #91: the full update pulled every vertex inward), and the
    !< new position v + (I - n n^T)(c - v) is projected onto the reference surface by the closest-point query on
    !< `reference_tree`. With `tolerance`, a move whose fan leaves the reference by more than it is refused (unless the
-   !< fan is off already): a vertex at a corner or on a crease does not slide off it.
+   !< fan is off already): a vertex at a corner or on a crease does not slide off it. The vertices of an active `rim` are
+   !< left to `apply_rim_relax`.
    integer(I4P),                  intent(in)            :: f_v(:, :)
    real(R8P),                     intent(inout)         :: vcoord(:, :)
    logical,                       intent(in)            :: facet_alive(:)
@@ -1593,6 +1666,7 @@ contains
    type(aabb_tree_object),        intent(in)            :: reference_tree
    logical,                       intent(in)            :: vertex_locked(:)
    real(R8P),                     intent(in), optional  :: tolerance     !< Error bound (issue #91).
+   type(rim_t),                   intent(in), optional  :: rim           !< Rim of an open surface (issue #129).
    integer(I4P), allocatable                            :: v2f_count(:), v2f(:, :)
    integer(I4P)                                         :: nv, v, i, f
    real(R8P)                                            :: total_area, area_f, centroid_f(3)
@@ -1618,6 +1692,11 @@ contains
       if (.not. vertex_alive(v)) cycle
       if (v <= size(vertex_locked)) then
          if (vertex_locked(v)) cycle
+      endif
+      if (present(rim)) then
+         if (rim%active) then
+            if (rim%on(v)) cycle
+         endif
       endif
       total_area = 0._R8P ; target = 0._R8P
       do i = 1, v2f_count(v)
@@ -1673,6 +1752,45 @@ contains
       vcoord(:, v) = target
    enddo
    endsubroutine apply_relax_pass
+
+   subroutine apply_rim_relax(f_v, vcoord, facet_alive, rim, reference_facet, reference_tree, tolerance)
+   !< Relaxation of the rim of an open surface (issue #129): every sliding rim vertex moves to the point of the input rim
+   !< halfway between its neighbours, unless the new rim edges leave the input rim (`rim_relax_plan`), a facet around the
+   !< vertex would flip or keep less than SLIVER_FRACTION of its area vector, or its fan would leave the input surface.
+   integer(I4P),           intent(in)    :: f_v(:, :)          !< Facet vertices.
+   real(R8P),              intent(inout) :: vcoord(:, :)       !< Vertex coordinates.
+   logical,                intent(in)    :: facet_alive(:)     !< Live facets.
+   type(rim_t),            intent(inout) :: rim                !< Rim.
+   type(facet_object),     intent(in)    :: reference_facet(:) !< Input surface.
+   type(aabb_tree_object), intent(in)    :: reference_tree     !< Its AABB tree.
+   real(R8P),              intent(in)    :: tolerance          !< Error bound.
+   integer(I4P), allocatable             :: v2f(:, :), v2f_count(:) !< Incidence.
+   integer(I4P)                          :: nv, v, i           !< Counters.
+   real(R8P)                             :: s, x(3)            !< New arc length, position.
+   logical                               :: possible           !< Move allowed.
+
+   nv = size(vcoord, dim=2)
+   allocate(v2f_count(nv), source=0_I4P)
+   allocate(v2f(MAX_VAL, nv), source=0_I4P)
+   call build_v2f(f_v=f_v, facet_alive=facet_alive, v2f=v2f, v2f_count=v2f_count)
+   do v = 1, min(nv, size(rim%on))
+      if (.not. rim%on(v)) cycle
+      if (rim_is_fixed(rim, v)) cycle
+      if (v2f_count(v) == 0_I4P .or. v2f_count(v) >= MAX_VAL) cycle
+      call rim_relax_plan(rim=rim, vcoord=vcoord, v=v, s=s, x=x, possible=possible)
+      if (.not. possible) cycle
+      do i = 1, v2f_count(v)
+         possible = .not. facet_shrinks(f_v=f_v, vcoord=vcoord, f=v2f(i, v), va=v, vb=v, target=x, fraction=SLIVER_FRACTION)
+         if (.not. possible) exit
+      enddo
+      if (.not. possible) cycle
+      if (fan_off_reference(va=v, vb=v, f1=0_I4P, f2=0_I4P, target=x, f_v=f_v, vcoord=vcoord, &
+                            facet_alive=facet_alive, v2f=v2f, v2f_count=v2f_count, reference_facet=reference_facet, &
+                            reference_tree=reference_tree, tolerance=tolerance)) cycle
+      vcoord(:, v) = x
+      rim%s(v) = s
+   enddo
+   endsubroutine apply_rim_relax
 
    pure function facet_area(f_v, vcoord, f) result(area)
    !< 1/2 |E12 × E13| — the standard triangle area formula.

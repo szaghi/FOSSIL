@@ -5043,6 +5043,9 @@ contains
    !< Collapse, flip and relaxation refuse a change whose new facets leave the
    !< input by more than `REMESH_ERROR_TOL` (0.07) times the target length
    !< (issue #91): a target near the size of the body no longer collapses it.
+   !< The boundary of an open surface stays in place (issue #129): without
+   !< `preserve_features` its vertices move along the input rim, within the
+   !< same 0.07 target lengths of it both ways, and its corners are fixed.
    !<
    !< Arguments:
    !<   - `target_length`: desired edge length. If <= 0 (default), uses

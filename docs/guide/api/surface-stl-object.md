@@ -2308,6 +2308,10 @@ endprogram ex_isotropic_remesh_api
 - **Set `preserve_features=.true.`** for mechanical CAD inputs with
   sharp edges (cubes, prisms, brackets). Without it, the 12 edges of a
   cube round out into a ball after a few iterations.
+- **The boundary of an open surface stays in place** with and without
+  `preserve_features`: without it, the rim vertices move along the input
+  rim, within 0.07 target lengths of it
+  ([open surfaces](/guide/advanced/isotropic-remesh#open-surfaces)).
 - **Volume drifts inward on convex surfaces** — see the
   [§1.7 known limitations](/guide/advanced/isotropic-remesh#known-limitations)
   for the inward Laplacian bias and the ~5% / iteration sphere drift.
