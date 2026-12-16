@@ -39,6 +39,19 @@ What to check in your code:
 - **Curvature consumers** should accept NaN with `CURV_STATUS_FIT_FAILED` where 2.2 returned a meaningless number.
 - **`resolve_self_intersections` callers** should handle `BOOL_STATUS_NOT_CLOSED` (open inputs).
 
+## Later 3.x releases
+
+**3.5.0: `isotropic_remesh` without `preserve_features` gives different meshes.** The calls and the argument defaults are
+the same; with `preserve_features=.true.` the remesh is bit for bit that of 3.4.0.
+
+- **Every surface:** each iteration splits every edge above `4L/3`, where one pass used to skip many
+  ([#128](https://github.com/szaghi/FOSSIL/issues/128)). A coarse mesh now reaches its target: `cube-01.stl` at
+  `L = 0.1` has 1420 facets after 3 iterations instead of 340. Facet counts, and any reference value computed on a
+  remesh, change; five iterations take about 25 % longer on the dragon.
+- **Open surfaces:** the boundary stays in place ([#129](https://github.com/szaghi/FOSSIL/issues/129)). It used to
+  retreat at every iteration, with `REM_STATUS_OK`: redo the default remeshes of open surfaces made with an earlier
+  release. See [Open surfaces](./advanced/isotropic-remesh#open-surfaces).
+
 ## New public names
 
 All exported by `use fossil` unless noted; no name was removed or renamed.
