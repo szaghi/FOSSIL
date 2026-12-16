@@ -83,7 +83,7 @@ and every facet keeps a patch:
 - `alpha_wrap`: each facet of the wrap takes the patch of the input facet closest to its centroid.
 
 A marching-cubes sphere (2312 facets) in two patches, north and south, split along a zigzag of facet edges near the
-equator; remeshed (`L = 0.08`, 4832 facets) and decimated (384 facets), the zigzag stays on the input's: the remesh
+equator; remeshed (`L = 0.08`, 4754 facets) and decimated (384 facets), the zigzag stays on the input's: the remesh
 keeps all its vertices, the decimation 37 of its 68, joined by fewer, longer edges:
 
 ![three spheres in a row, the northern patch in ember and the southern in teal: the input, its isotropic remesh with many more facets and its decimation with few, each with the zigzag boundary between the two colours, coarser after the decimation](../../examples/images/ref-patches-remesh.svg){.fossil-figure}

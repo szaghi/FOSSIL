@@ -24,7 +24,7 @@ isotropic remeshing to make any model's tessellation regular.
 
 A torus by marching cubes on cells 2.75 times flatter than wide, so its
 triangles are stretched (edges 0.001 to 0.137, 5280 facets), remeshed
-with `L = 0.08`, 3 iterations (edges 0.037 to 0.118, 3124 facets):
+with `L = 0.08`, 3 iterations (edges 0.040 to 0.115, 3088 facets):
 
 ![left, the torus by marching cubes, its facets coloured by their longest edge over L, a patchwork of dark long triangles and light small ones; right, the torus after isotropic_remesh, an even light colour: every facet's longest edge close to L](../../examples/images/ref-isotropic-remesh-torus.svg){.fossil-figure}
 
@@ -32,7 +32,9 @@ with `L = 0.08`, 3 iterations (edges 0.037 to 0.118, 3124 facets):
 
 Each outer iteration runs four passes (Botsch & Kobbelt 2004):
 
-1. **Split** edges longer than `4L/3`. New vertex at the midpoint;
+1. **Split** edges longer than `4L/3`, in rounds until none is left (at
+   most 8: one pass skips the edges whose facets an earlier split of the
+   pass consumed). New vertex at the midpoint;
    incident triangles re-triangulated.
 2. **Collapse** edges shorter than `4L/5`, into the midpoint (or into
    the endpoint that is locked, see feature preservation). A collapse
@@ -67,12 +69,12 @@ as a flat tetrahedron of volume 4e-4. The constant comes from a sweep of
 
 | `REMESH_ERROR_TOL` | cube `L = 1`, volume | cube `L = 0.2`, volume | sphere `L = 0.4`, facets | dragon `L = 1.5`, facets |
 |---|---|---|---|---|
-| none | 0.137 | 0.931 | 298 | 1382 |
-| 0.2 | 0.480 | 0.937 | 298 | 1428 |
-| 0.1 | 0.833 | 0.977 | 296 | 1806 |
-| **0.07** | **0.949** | **0.986** | **332** | **2280** |
-| 0.05 | 0.955 | 0.980 | 412 | 2888 |
-| 0.03 | 0.990 (no collapse) | 0.983 | 642 | 4006 |
+| none | 0.137 | 0.947 | 298 | 1398 |
+| 0.2 | 0.480 | 0.969 | 298 | 1418 |
+| 0.1 | 0.833 | 0.981 | 296 | 1778 |
+| **0.07** | **0.949** | **0.980** | **332** | **2302** |
+| 0.05 | 0.955 | 0.986 | 412 | 2884 |
+| 0.03 | 0.990 (no collapse) | 0.995 | 642 | 3968 |
 
 (features off, 3 iterations, 5 on the cube at `L = 0.2`; the sphere of the
 [Example](#example), whose chords at `L = 0.4` already sag 0.02 = 0.05 L.)
@@ -92,13 +94,13 @@ vertices with a valence other than 6 for the flips:
 ![a zoom on the marching-cubes sphere with its edges coloured by the pass that acts on them: long edges to split in ember, short edges to collapse in teal, the others grey; the vertices of valence other than 6 as gold points, about half of them](../../examples/images/ref-isotropic-remesh-passes.svg){.fossil-figure}
 
 The same classes after each of five calls of one iteration. The long
-edges go: 1424, 130, 26, 10, 4, 3. The short ones rise first, 696 to
-1458, because the splits halve edges just above `4L/3` into edges just
+edges go: 1424, 37, 19, 6, 9, 0. The short ones rise first, 696 to
+1626, because the splits halve edges just above `4L/3` into edges just
 below `4L/5` and a vertex collapses once per pass; then the collapses
-take them: 422, 175, 55, 24. The facet count rises from 2312 to 3654
-and falls back to 2760; 4113 of the 4140 edges end in the band:
+take them: 327, 77, 38, 19. The facet count rises from 2312 to 3762
+and falls back to 2778; 4148 of the 4167 edges end in the band:
 
-![an animation of the sphere after 0 to 5 iterations of isotropic_remesh at L = 0.1, edges coloured as above: the ember edges disappear in the first two iterations, the teal ones multiply after the first and then fade, the facets settle at 2776](../../examples/images/anim-ref-isotropic-remesh-iterations.svg){.fossil-figure}
+![an animation of the sphere after 0 to 5 iterations of isotropic_remesh at L = 0.1, edges coloured as above: the ember edges disappear in the first two iterations, the teal ones multiply after the first and then fade, the facets settle at 2778](../../examples/images/anim-ref-isotropic-remesh-iterations.svg){.fossil-figure}
 
 **Feature preservation** is optional and off by default. When enabled,
 edges with dihedral angle > 30° are flagged as **sharp**, and their
@@ -129,19 +131,25 @@ crease is no longer frozen at the spacing of its splits. With
   between them: on an axis-aligned edge the fixed coordinates stay bit for
   bit. The run ends stay where they are, and so do the vertices of curved
   feature lines and of patch boundaries.
-- **Split rounds.** Each iteration splits every edge above `4L/3`, in up
-  to 8 rounds, the new facets appended after the last used slot. One
-  split pass leaves edges whose facets an earlier split consumed waiting
-  for the next pass, and the collapses of a run were refused because
-  their face neighbours were still too long (144 of 149 on the test cube).
 - **No slivers.** A collapse or a crease move is refused if a facet would
   keep less than 10 % of its area vector. The flip test alone accepted a
   facet folded flat onto three collinear crease vertices: the bracket of
   [tutorial 12](/manual/tutorial/12-geometry) had two facets of area
   5e-12, its smallest is now 1.96e-4.
 
-Without `preserve_features` none of this runs: the remesh is bit for bit
-the one before.
+Without `preserve_features` none of this runs.
+
+**Split rounds** (both paths since
+[#128](https://github.com/szaghi/FOSSIL/issues/128); with
+`preserve_features` since #92 WP5). Up to v3.4.0 the default path made one
+split pass per iteration. A pass skips every edge whose facets an earlier
+split of the same pass consumed, in the same order each time, so a coarse
+mesh was barely refined: `cube-01.stl` (48 facets) at `L = 0.1` had 340
+facets and edges of 5.7 L after 3 iterations, and now has 1420 and edges
+up to 1.5 L. On finer inputs the gain is in the first iterations: the
+dragon (fine) after 3 at its median edge keeps 0.67 % of its edges above
+`4L/3` (4.97 % before) and has 73 % in the band (62 % before). Default
+remeshes therefore differ from those of v3.4.0.
 
 ## API
 
@@ -199,7 +207,7 @@ from call to call), then measured against the input by the certified
 - **Features off.** Nothing locks the vertices of the cube's edges and
   corners, but the error bound refuses the changes that move a facet more
   than 0.07 L = 0.014 off the cube: the edges are chamfered only that
-  much. Area 5.809 and volume 0.986 instead of 6 and 1 (4.833 and 0.872
+  much. Area 5.734 and volume 0.980 instead of 6 and 1 (4.833 and 0.872
   before [issue #91](https://github.com/szaghi/FOSSIL/issues/91)).
 - **Features on.** The 12 edges (dihedral 90°, above 30°) are locked
   to their lines and the 8 corners fixed: area and volume stay 6 and 1 to
@@ -208,12 +216,12 @@ from call to call), then measured against the input by the certified
   window of 0.16 to 0.267 (406 facets, edges 0.095 to 0.335, when every
   crease vertex was frozen at the spacing of its splits, before roadmap
   #92 WP5).
-- **Sphere.** The splits raise the facet count from 2312 to 3654, then
-  the collapses bring it down to 2880; the shortest edge rises from
-  0.0173 to 0.058, the longest falls from 0.20 to 0.15. Each iteration
-  costs volume: 0.30 %, 0.24 %, 0.15 % (see
+- **Sphere.** The splits raise the facet count from 2312 to 3762, then
+  the collapses bring it down to 2842; the shortest edge rises from
+  0.0173 to 0.058, the longest falls from 0.20 to 0.14. Each iteration
+  costs volume: 0.27 %, 0.24 %, 0.14 % (see
   [Known limitations](#known-limitations)). The remeshed surface is
-  within 0.0114 of the input.
+  within 0.0103 of the input.
 
 ## Dragon remesh — visual reference
 
@@ -226,17 +234,17 @@ triangles:
 After 3 iterations of `isotropic_remesh` at the default target (the
 median input edge):
 
-![the same dragon after 3 iterations of isotropic_remesh at the default target: 11584 facets, edge median 0.399, standard deviation 0.135](../../examples/images/ref-remesh-dragon-output.svg){.fossil-figure}
+![the same dragon after 3 iterations of isotropic_remesh at the default target: 11036 facets, edge median 0.409, standard deviation 0.102](../../examples/images/ref-remesh-dragon-output.svg){.fossil-figure}
 
 The silhouette is preserved; the per-facet edge-length distribution
-tightens (standard deviation 0.389 → 0.135, 2.9×) and its median stays
-near `L` (0.462 → 0.399). Remeshing isn't decimation, but neither does
+tightens (standard deviation 0.389 → 0.102, 3.8×) and its median stays
+near `L` (0.462 → 0.409). Remeshing isn't decimation, but neither does
 it keep the facet count: the dragon's edges have a long tail above the
 median (5 % are longer than 1.32, 2.9× the median), every edge above
-`4L/3` is split, and the count grows (6588 → 11584), while the edges
+`4L/3` is split, and the count grows (6588 → 11036), while the edges
 below `4L/5` collapse where the error bound allows it. The thin features
 (horns, claws) keep their short edges: a collapse there would move the
-surface more than 0.07 L. The area falls by 4.7 % (742 → 708), the
+surface more than 0.07 L. The area falls by 4.9 % (742 → 706), the
 volume by 0.3 % (before
 [issue #91](https://github.com/szaghi/FOSSIL/issues/91): 7730 facets,
 standard deviation 0.091, area −14 %, volume −2.1 %).
@@ -246,8 +254,8 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
 - **Volume loss on curved bodies.** The vertices lie on the input, the
   facets between them are chords: on a convex region they lie inside, by
   about `L² / (8 R)` along an edge of a region of radius `R`. The
-  marching-cubes sphere of the [Example](#example) loses 0.30 %, 0.24 %
-  and 0.15 % of its volume in its first three iterations at `L = 0.1`.
+  marching-cubes sphere of the [Example](#example) loses 0.27 %, 0.24 %
+  and 0.14 % of its volume in its first three iterations at `L = 0.1`.
   The relaxation is tangential, so this is the chords' share, not an
   inward pull (the full Laplacian of the releases before
   [issue #91](https://github.com/szaghi/FOSSIL/issues/91) lost 0.30 %,
@@ -263,8 +271,8 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
   parameter.
 - **Connectivity is rebuilt every pass**, not incrementally maintained.
   Per-pass cost is `O(N log N)` instead of `O(δ_changed)`. Five
-  iterations at the median edge take 1.4 s on the dragon (6588 facets),
-  6.5 s on the fine dragon (24 318) and 15 s on the bunny (69 451), on
+  iterations at the median edge take 1.7 s on the dragon (6588 facets),
+  7.9 s on the fine dragon (24 318) and 15 s on the bunny (69 451), on
   one core of a Core i9-13900KF. For million-facet meshes consider
   fewer iterations.
 - **An open surface shrinks without `preserve_features`.** The
@@ -274,13 +282,6 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
   (800 facets) keeps 0.77 of its area after 2 iterations and 0.18 after
   10, with `REM_STATUS_OK`. Pass `preserve_features=.true.` on an open
   surface: the square then keeps its area.
-- **A coarse mesh is refined slowly without `preserve_features`.** The
-  default path makes one split pass per iteration, and a pass skips the
-  edges whose facets an earlier split of the same pass consumed:
-  `cube-01.stl` (48 facets) at `L = 0.1` has 340 facets and edges of
-  5.7 L after 3 iterations. `preserve_features=.true.` splits in rounds
-  until no edge is above `4L/3`, and gives 1384 facets with edges up to
-  1.5 L there ([#128](https://github.com/szaghi/FOSSIL/issues/128)).
 - **Volume drift compounds across iterations and calls.** It shrinks per
   iteration (see the first item) but does not stop: verify it with
   `surface%get_volume()` before and after. Do not use the remesh in
@@ -301,7 +302,7 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
 - **The error bound trades coarsening for fidelity.** Where the
   curvature radius is below about `1.8 L` (the sagitta of an edge `L` is
   then above `0.07 L`) the collapses stop short of the target: the dragon
-  at its median edge keeps 11584 facets, at `L = 1.5` 2280 (1382 without
+  at its median edge keeps 11036 facets, at `L = 1.5` 2302 (1398 without
   the bound). `REMESH_ERROR_TOL` is a named constant of `fossil_remesh`,
   not an argument.
 - **Locked vertices do not collapse into each other.** Edges between two
@@ -310,7 +311,7 @@ standard deviation 0.091, area −14 %, volume −2.1 %).
   keeps its 0.0038 edges at the rims. Only the straight crease runs
   coarsen, and their ends (corners) stay. A dirty input keeps short edges where its
   non-manifold edges block the collapses: the dragon at `L = 1.5`
-  goes from 6588 to 2280 facets, with edges of 2e-4 left.
+  goes from 6588 to 2302 facets, with edges of 2e-4 left.
 - Before [issue #79](https://github.com/szaghi/FOSSIL/issues/79) the
   collapse pass did not coarsen: its 1-ring check counted the apexes of
   the edge's own facets, so it rejected almost every collapse on a

@@ -59,7 +59,7 @@ real(R8P), parameter, public :: REMESH_ERROR_TOL = 0.07_R8P
 !< of its chord; a crease vertex sliding along it may not leave a facet less than SLIVER_FRACTION of its area vector.
 real(R8P), parameter :: STRAIGHT_TOL    = 1.e-9_R8P
 real(R8P), parameter :: SLIVER_FRACTION = 0.1_R8P
-integer(I4P), parameter :: SPLIT_ROUNDS = 8_I4P !< Split rounds per iteration with preserve_features (issue #92 WP5 c).
+integer(I4P), parameter :: SPLIT_ROUNDS = 8_I4P !< Split rounds per iteration (issue #92 WP5 c; every path since #128).
 integer(I4P), parameter :: REM_STATUS_OK        = 0_I4P
 integer(I4P), parameter :: REM_STATUS_BAD_INPUT = 1_I4P  !< Empty input or vertex_id unset.
 
@@ -69,9 +69,9 @@ contains
                                 reference_facet, reference_tree, status)
    !< Remesh `facet` to (approximately) uniform edge length `target_length`.
    !<
-   !< STEP-3 BEHAVIOR: applies the split pass `iterations` times. No collapse,
-   !< flip, or relax yet. `preserve_features` and the reference surface are
-   !< accepted but ignored (placeholders for later steps).
+   !< Each iteration: split every edge above 4L/3 (rounds, until none is left or
+   !< SPLIT_ROUNDS), collapse the edges below 4L/5, flip towards valence 6, relax
+   !< tangentially; the relaxation and the error bound need the reference surface.
    !<
    !< If `target_length <= 0`, defaults to median input edge length.
    !<
@@ -147,19 +147,14 @@ contains
    ! Stage 3: outer loop. Steps 3-6 wire split + collapse + flip + relax;
    ! step 7 threads vertex_locked into collapse / flip / relax.
    do it = 1, iterations
-      if (preserve_features .and. present(reference_facet) .and. present(reference_tree)) then
-         ! every edge above 4L/3 split (issue #92 WP5 c): one split pass leaves the edges whose facets an earlier split
-         ! consumed, and in the same order every pass, so the faces along a crease stayed coarse and refused the crease
-         ! collapses; the rounds append after the last slot used (no capacity doubling per round)
-         do k = 1, SPLIT_ROUNDS
-            call apply_split_pass(L=L, f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
-                                  nv=nv, nf_alive=nf_alive, f_p=f_p, nsplit=ns)
-            if (ns == 0_I4P) exit
-         enddo
-      else
+      ! every edge above 4L/3 split (issue #92 WP5 c; on every path since #128): one split pass leaves the edges whose
+      ! facets an earlier split consumed, and in the same order every pass, so some stayed long for many iterations, and
+      ! the faces along a crease refused the crease collapses
+      do k = 1, SPLIT_ROUNDS
          call apply_split_pass(L=L, f_v=f_v, vcoord=vcoord, facet_alive=facet_alive, &
-                               nv=nv, nf_alive=nf_alive, f_p=f_p)
-      endif
+                               nv=nv, nf_alive=nf_alive, f_p=f_p, nsplit=ns)
+         if (ns == 0_I4P) exit
+      enddo
       ! Grow vertex_locked to match the new nv. Midpoints inserted on a sharp
       ! edge lie on the crease too: re-detect the features on the split mesh
       ! and lock them, or the relax pass pulls them off the crease and chamfers
@@ -894,22 +889,18 @@ contains
    integer(I4P),              intent(inout) :: nv
    integer(I4P),              intent(inout) :: nf_alive
    integer(I4P), allocatable, intent(inout), optional :: f_p(:) !< Patch per facet slot (issue #66).
-   integer(I4P),              intent(out),   optional :: nsplit       !< Splits made; when present, the new facets go
-                                                                      !< after the last slot used, not the capacity.
+   integer(I4P),              intent(out),   optional :: nsplit       !< Splits made.
    integer(I4P), allocatable                :: e_v(:, :), e_facets(:, :)
    integer(I4P)                             :: ne, e, va, vb, f1, f2, w1, w2, vm, used
    real(R8P)                                :: thr, dx, dy, dz, len_e
 
    thr = (4._R8P / 3._R8P) * L
 
-   ! `used` is the high-water-mark slot index in f_v / facet_alive. It
-   ! starts at `size(facet_alive)` (= the input facet count) and grows as
-   ! splits append new facets.
-   used = size(facet_alive)
-   if (present(nsplit)) then
-      nsplit = 0_I4P
-      used = high_water(f_v)
-   endif
+   ! `used` is the high-water-mark slot index in f_v / facet_alive: the new
+   ! facets go after the last slot used. Starting from the capacity doubled
+   ! the arrays at every pass that split an edge (#128).
+   used = high_water(f_v)
+   if (present(nsplit)) nsplit = 0_I4P
 
    call build_edges_with_facets(f_v=f_v, facet_alive=facet_alive, &
                                  e_v=e_v, e_facets=e_facets, ne=ne)

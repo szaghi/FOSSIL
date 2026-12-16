@@ -6,7 +6,7 @@
 !< 1. cube-01 at L = 1, features on: the corners are locked, the 6 face centres collapse onto the edges (36 facets, 48
 !<    before #79), area and volume stay 6 and 1. Since issue #92 WP5 c the cube edges are straight crease runs whose
 !<    edges collapse along them: their midpoints (edges 0.5 < 4L/5) collapse onto the corners too (20 facets).
-!< 2. The dragon at L = 1.5, 3 iterations: far fewer than its 6588 facets (2280 since the error bound of issue #91, 1398
+!< 2. The dragon at L = 1.5, 3 iterations: far fewer than its 6588 facets (2302 since #128, 2280 since the error bound of issue #91, 1398
 !<    before), no new boundary or non-manifold edge.
 !< 3. A marching-cubes sphere (25^3, as on isotropic-remesh.md) at L = 0.1, one iteration per call: the number of edges
 !<    shorter than 4L/5 falls from call to call (before #79 it grew: 696, 2017, 2382).

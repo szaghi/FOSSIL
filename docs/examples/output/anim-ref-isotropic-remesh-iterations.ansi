@@ -2,8 +2,8 @@ $ anim_ref_isotropic_remesh_iterations
 input: 2312 facets; edges > 4L/3 1424, < 4L/5 696, in band 1348
 vertices 1158, valence other than 6: 508
 input: 2312 facets; edges > 4L/3 1424, < 4L/5 696, in band 1348
-iteration 1: 3654 facets; edges > 4L/3 130, < 4L/5 1458, in band 3893
-iteration 2: 3078 facets; edges > 4L/3 26, < 4L/5 422, in band 4169
-iteration 3: 2880 facets; edges > 4L/3 10, < 4L/5 175, in band 4135
-iteration 4: 2792 facets; edges > 4L/3 4, < 4L/5 55, in band 4129
-iteration 5: 2760 facets; edges > 4L/3 3, < 4L/5 24, in band 4113
+iteration 1: 3762 facets; edges > 4L/3 37, < 4L/5 1626, in band 3980
+iteration 2: 3012 facets; edges > 4L/3 19, < 4L/5 327, in band 4172
+iteration 3: 2842 facets; edges > 4L/3 6, < 4L/5 77, in band 4180
+iteration 4: 2796 facets; edges > 4L/3 9, < 4L/5 38, in band 4147
+iteration 5: 2778 facets; edges > 4L/3 0, < 4L/5 19, in band 4148
