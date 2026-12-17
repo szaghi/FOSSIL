@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.5.1] — 2026-12-17
+### Documentation
+- **upgrading**: Say what 3.5.1 changes for objects mapped on the GPU
+
+
+### Fixed
+- **device**: A copy of a mapped surface or curve is not mapped
+
+- **blocks**: A copy of a mapped block is not mapped
+
+- **device**: An assignment into a resident result is mapped afresh
+
+
 ## [3.5.0] — 2026-12-16
 ### Documentation
 - **boolean**: State the precondition on self-intersecting operands
