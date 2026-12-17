@@ -146,6 +146,7 @@ integer                       :: posed_mismatch            !< Posed queries: dev
 integer                       :: probe_mismatch            !< Probes and images: device vs CPU mismatches (WP1 step 01).
 integer                       :: segvis_mismatch           !< Visibility of arbitrary segments: device vs CPU (#127).
 integer                       :: copies_mismatch           !< Copies and assignments of a mapped surface (#130).
+integer                       :: arrays_mismatch           !< Surfaces assigned into arrays (#130).
 integer                       :: curvature_mismatch        !< Shape operator at the feet: device vs CPU mismatches (step 03).
 integer                       :: closure_mismatch          !< Closure table: device vs CPU mismatches (WP1 step 04).
 integer                       :: closure_ghosts            !< Ghosts of the closure-table case.
@@ -384,6 +385,8 @@ rich_ok = rich_ok .and. probe_mismatch == 0
 call segvis_case(mismatch=segvis_mismatch)
 rich_ok = rich_ok .and. segvis_mismatch == 0
 call copies_case(mismatch=copies_mismatch)
+arrays_mismatch = arrays_case()
+rich_ok = rich_ok .and. arrays_mismatch == 0
 rich_ok = rich_ok .and. copies_mismatch == 0
 call curvature_case(mismatch=curvature_mismatch)
 rich_ok = rich_ok .and. curvature_mismatch == 0
@@ -519,6 +522,7 @@ print '(A,I0)',      '   posed device vs serial mismatches: ', posed_mismatch
 print '(A,I0)',      '   probe device vs serial mismatches: ', probe_mismatch
 print '(A,I0)',      '   segments visible device vs serial mismatches: ', segvis_mismatch
 print '(A,I0)',      '   copies device vs serial mismatches: ', copies_mismatch
+print '(A,I0)',      '   surfaces assigned into arrays, mismatches: ', arrays_mismatch
 print '(A,I0)',      '   curvature device vs serial mismatches: ', curvature_mismatch
 print '(A,I0,A,I0,A)', '   closure device vs serial mismatches: ', closure_mismatch, '  (', closure_ghosts, ' ghosts)'
 print '(A,I0,A,I0,A)', '   deformed closure device vs serial mismatches: ', deformed_mismatch, '  (', deformed_ghosts, &
@@ -662,6 +666,32 @@ contains
    call s%distance_many_device(points=points(1:n), distances=dd, is_signed=.true., status=st)
    bad = count(dh /= dd) + abs(st)
    endfunction compare
+
+   function arrays_case() result(bad)
+   !< Surfaces assigned into the elements of a local and of an allocatable array (issue #130, 2.1): each element answers as
+   !< the original, on the host. nvfortran 26.9 damaged the first one when the second was assigned, before the fix of #122
+   !< (a fixed-size array component of the facets, issue #101 item 15): the program crashed.
+   integer                               :: bad                  !< Mismatches.
+   type(surface_stl_object)              :: fixed(2)             !< Local array.
+   type(surface_stl_object), allocatable :: dynamic(:)           !< Allocatable array.
+   real(R8P), allocatable                :: d0(:), d1(:)         !< Distances.
+   integer(I4P)                          :: n, m                 !< Counters.
+
+   n = min(500_I4P, size(points, kind=I4P))
+   allocate(d0(n), d1(n), dynamic(2))
+   call surface%distance_many(points=points(1:n), distances=d0, is_signed=.true.)
+   do m = 1, 2
+      fixed(m) = surface
+      dynamic(m) = surface
+   enddo
+   bad = 0
+   do m = 1, 2
+      call fixed(m)%distance_many(points=points(1:n), distances=d1, is_signed=.true.)
+      bad = bad + count(d0 /= d1)
+      call dynamic(m)%distance_many(points=points(1:n), distances=d1, is_signed=.true.)
+      bad = bad + count(d0 /= d1)
+   enddo
+   endfunction arrays_case
 
    subroutine segvis_case(mismatch)
    !< segments_visible(device=.true.) vs the host (#127): segments from every bench point to the far corner of the box
@@ -980,8 +1010,8 @@ contains
    !< fd_closure_3d_bodies on the device, copied back and resident (then update_host), against the host (#109 WP3 step 01):
    !< two copies of the surface, the second rotated and shifted by 0.55 of the box width along x (a narrow gap or an
    !< overlap, depending on the body), grid_n cell-centre points per axis over the union box, reach 3, three probes, the
-   !< curvature, ILW, velocities per body. Every field by bits. The two bodies are loaded from the file (not assigned
-   !< from `surface`) and mapped themselves.
+   !< curvature, ILW, velocities per body. Every field by bits. The two bodies are copies of `surface`, mapped
+   !< themselves.
    integer, intent(out)     :: mismatch !< Mismatches.
    integer, intent(out)     :: ghosts   !< Ghosts.
    type(surface_stl_object) :: sf(2)    !< The two bodies.
@@ -1008,9 +1038,8 @@ contains
    pp(2) = pose_from_axis_angle([0.2_R8P, 1._R8P, -0.3_R8P], 0.1_R8P, c - matmul(pp(2)%r, c) + [sh, 0.5_R8P * h, 0._R8P])
    lv = reshape([0.1_R8P, 0._R8P, -0.2_R8P, -0.05_R8P, 0.1_R8P, 0._R8P], [3, 2])
    av = reshape([0._R8P, 1._R8P, 0.5_R8P, 0.3_R8P, 0._R8P, -0.2_R8P], [3, 2])
-   do m = 1, 2 ! loaded, not assigned: nvfortran 26.9 loses sf(1)%aabb%node on sf(2) = surface (WP3 step 01 notes)
-      call sf(m)%load_from_file(file_name=trim(stl_path), guess_format=.true.)
-      if (surface%is_curvature_built()) call sf(m)%build_curvature
+   do m = 1, 2
+      sf(m) = surface
       call sf(m)%enter_device
    enddo
    call fd_closure_3d_bodies(sf, x, y, z, [3_I4P, 3_I4P, 3_I4P], ch, lengths=[h, 2 * h, 3 * h], poses=pp, &
@@ -1035,7 +1064,7 @@ contains
 
    subroutine loads_bodies_case(mismatch, samples)
    !< load_samples_3d_bodies on the device, copied back and resident (then update_host), against the host (#109 WP3 step
-   !< 02): the two posed bodies of `closure_bodies_case` (loaded from the file and mapped themselves), its lines, order 3,
+   !< 02): the two posed bodies of `closure_bodies_case` (copies of `surface`, mapped themselves), its lines, order 3,
    !< probes h, 2h, 3h. Every field by bits.
    integer, intent(out)     :: mismatch   !< Mismatches.
    integer, intent(out)     :: samples    !< Samples.
@@ -1061,8 +1090,8 @@ contains
    c = 0.5_R8P * [lo%x + hi%x, lo%y + hi%y, lo%z + hi%z]
    pp(2) = pose_from_axis_angle([0.2_R8P, 1._R8P, -0.3_R8P], 0.1_R8P)
    pp(2) = pose_from_axis_angle([0.2_R8P, 1._R8P, -0.3_R8P], 0.1_R8P, c - matmul(pp(2)%r, c) + [shx, 0.5_R8P * h, 0._R8P])
-   do m = 1, 2 ! loaded, not assigned: nvfortran 26.9 loses sf(1)%aabb%node on sf(2) = surface (WP3 step 01 notes)
-      call sf(m)%load_from_file(file_name=trim(stl_path), guess_format=.true.)
+   do m = 1, 2
+      sf(m) = surface
       call sf(m)%enter_device
    enddo
    call load_samples_3d_bodies(sf, x, y, z, sh, poses=pp, order=3_I4P, lengths=[h, 2 * h, 3 * h])
