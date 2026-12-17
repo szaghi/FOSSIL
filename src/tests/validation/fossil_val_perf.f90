@@ -806,8 +806,9 @@ contains
    call report('processing', 'isotropic_remesh', sz, int(n0, I8P), t, h)
    endsubroutine k_remesh
 
-   subroutine k_decimate(file_name, label, nrep)
+   subroutine k_decimate(kernel, file_name, label, nrep)
    !< decimate to a quarter of the facets (the docs recipe), a fresh load per repetition.
+   character(*), intent(in) :: kernel        !< Kernel name of the line.
    character(*), intent(in) :: file_name, label !< Input, label.
    integer(I4P), intent(in) :: nrep          !< Repetitions.
    type(surface_stl_object) :: s             !< Surface.
@@ -825,7 +826,7 @@ contains
       call hash_surface(h(r), s) ; call hash_add(h(r), st)
    enddo
    write(sz, '(A,1X,I0,A,I0)') label, n0, ' facets -> ', s%get_facets_number()
-   call report('processing', 'decimate', sz, int(n0, I8P), t, h)
+   call report('processing', kernel, sz, int(n0, I8P), t, h)
    endsubroutine k_decimate
 
    ! -------------------------------------------------------------------------------------------------------- deforming
@@ -1197,7 +1198,8 @@ if (want('ccd')) then
 endif
 if (want('processing')) then
    call k_remesh('src/tests/dragon.stl', 'dragon', nrep)
-   call k_decimate('src/tests/dragon.stl', 'dragon', nrep)
+   call k_decimate('decimate', 'src/tests/dragon.stl', 'dragon', nrep)
+   call k_decimate('decimate.large', 'src/tests/bunny.stl', 'bunny', nrep) ! shows a cost per collapse that grows with the mesh
 endif
 if (want('deforming')) then
    if (dragon_fine%get_facets_number() == 0) &
