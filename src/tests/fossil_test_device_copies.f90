@@ -10,22 +10,26 @@
 !< 2 `exit_device` on a copy leaves the original mapped; 3 a mapped object overwritten by one of the same size, a larger and
 !< a smaller one; 4 a mapped object restored from a copy saved before a `move`; 5 overwritten by a copy of itself that was
 !< moved; 6 rebuilt while mapped (`analyze`, `adopt_loops`); 7 the curvature built on a copy; 8 a saved copy of an object
-!< that left the device.
+!< that left the device. For the curvilinear blocks (3-D and 2-D): a copy, and a block overwritten by one of the same size,
+!< a larger and a smaller one, restored from a copy saved before a remapping, and rebuilt; the points located on the device
+!< against the host.
 program fossil_test_device_copies
 
-use fossil, only : surface_stl_object, curve_object, facet_object, rigid_pose_t, rigid_pose_2d_t, pose_from_axis_angle, &
-                   pose_2d, STATUS_OK, STATUS_INVALID_INPUT
+use fossil, only : surface_stl_object, curve_object, curvilinear_block_t, curvilinear_block_2d_t, facet_object, &
+                   rigid_pose_t, rigid_pose_2d_t, pose_from_axis_angle, pose_2d, STATUS_OK, STATUS_INVALID_INPUT
 use penf,   only : I4P, R8P
 use vecfor, only : vector_R8P
 
 implicit none
 
 integer(I4P), parameter :: NP = 50_I4P !< Query points.
-logical                 :: ok(2)       !< Surface, curve.
+logical                 :: ok(4)       !< Surface, curve, block 3-D, block 2-D.
 
 call surfaces(ok(1))
 call curves(ok(2))
-print '(A,2L2)', 'surface, curve: ', ok
+call blocks_3d(ok(3))
+call blocks_2d(ok(4))
+print '(A,4L2)', 'surface, curve, block 3-D, block 2-D: ', ok
 print '(A,L1)', 'Are all tests passed? ', all(ok)
 if (.not. all(ok)) error stop 1
 
@@ -195,6 +199,164 @@ contains
    print '(A,8L2)', 'curve cases 1-8:   ', c
    ok = all(c)
    endsubroutine curves
+
+   subroutine blocks_3d(ok)
+   !< The cases on 3-D blocks.
+   logical, intent(out)      :: ok      !< Verdict.
+   type(curvilinear_block_t) :: a, b, r !< Mapped block, copy, another one.
+   logical                   :: c(4)    !< Cases.
+   integer(I4P)              :: i       !< Counter.
+   integer(I4P), parameter   :: sizes(3) = [6_I4P, 11_I4P, 3_I4P] !< Same size, larger, smaller.
+
+   c = .true.
+   call block_3d(a, 6_I4P, 1._R8P)
+   call a%enter_device
+   b = a                                             ! a copy
+   c(1) = a%get_is_on_device() .and. .not. b%get_is_on_device() .and. located_3d(b) .and. located_3d(a)
+   call b%enter_device
+   c(1) = c(1) .and. b%get_is_on_device() .and. located_3d(b)
+   call b%exit_device
+   c(1) = c(1) .and. a%get_is_on_device() .and. located_3d(a)
+   do i = 1, 3                                       ! overwritten
+      call block_3d(r, sizes(i), 1.5_R8P)
+      a = r
+      c(2) = c(2) .and. .not. a%get_is_on_device()
+      call a%enter_device
+      c(2) = c(2) .and. a%get_is_on_device() .and. located_3d(a)
+      call a%exit_device
+      call block_3d(a, 6_I4P, 1._R8P)
+      call a%enter_device
+   enddo
+   b = a                                             ! restored from a copy saved before a remapping
+   call block_3d(a, 6_I4P, 2._R8P)
+   call a%enter_device
+   a = b
+   c(3) = .not. a%get_is_on_device()
+   call a%enter_device
+   c(3) = c(3) .and. located_3d(a)
+   call a%build_search                               ! rebuilt while mapped
+   c(4) = .not. a%get_is_on_device()
+   call a%enter_device
+   c(4) = c(4) .and. located_3d(a)
+   call a%exit_device
+   print '(A,4L2)', 'block 3-D cases:   ', c
+   ok = all(c)
+   endsubroutine blocks_3d
+
+   subroutine blocks_2d(ok)
+   !< The cases on 2-D blocks.
+   logical, intent(out)         :: ok      !< Verdict.
+   type(curvilinear_block_2d_t) :: a, b, r !< Mapped block, copy, another one.
+   logical                      :: c(4)    !< Cases.
+   integer(I4P)                 :: i       !< Counter.
+   integer(I4P), parameter      :: sizes(3) = [9_I4P, 40_I4P, 3_I4P] !< Same size, larger, smaller.
+
+   c = .true.
+   call block_2d(a, 9_I4P, 1._R8P)
+   call a%enter_device
+   b = a
+   c(1) = a%get_is_on_device() .and. .not. b%get_is_on_device() .and. located_2d(b) .and. located_2d(a)
+   call b%enter_device
+   c(1) = c(1) .and. b%get_is_on_device() .and. located_2d(b)
+   call b%exit_device
+   c(1) = c(1) .and. a%get_is_on_device() .and. located_2d(a)
+   do i = 1, 3
+      call block_2d(r, sizes(i), 1.5_R8P)
+      a = r
+      c(2) = c(2) .and. .not. a%get_is_on_device()
+      call a%enter_device
+      c(2) = c(2) .and. a%get_is_on_device() .and. located_2d(a)
+      call a%exit_device
+      call block_2d(a, 9_I4P, 1._R8P)
+      call a%enter_device
+   enddo
+   b = a
+   call block_2d(a, 9_I4P, 2._R8P)
+   call a%enter_device
+   a = b
+   c(3) = .not. a%get_is_on_device()
+   call a%enter_device
+   c(3) = c(3) .and. located_2d(a)
+   call a%build_search
+   c(4) = .not. a%get_is_on_device()
+   call a%enter_device
+   c(4) = c(4) .and. located_2d(a)
+   call a%exit_device
+   print '(A,4L2)', 'block 2-D cases:   ', c
+   ok = all(c)
+   endsubroutine blocks_2d
+
+   function located_3d(b) result(yes)
+   !< The points located on the device equal the host's, bit for bit, and some are inside.
+   type(curvilinear_block_t), intent(inout) :: b                  !< Block.
+   logical                                  :: yes                !< Equal.
+   integer(I4P), allocatable                :: ch(:,:), cd(:,:), sh(:), sd(:) !< Cells, statuses.
+   real(R8P),    allocatable                :: xh(:,:), xd(:,:)   !< Local coordinates.
+   real(R8P)                                :: p(NP, 3)           !< Points.
+   integer(I4P)                             :: i                  !< Counter.
+
+   do i = 1, NP
+      p(i, :) = [0.023_R8P * i, 0.017_R8P * i, 0.019_R8P * i]
+   enddo
+   call b%locate_many(p(:, 1), p(:, 2), p(:, 3), ch, xh, sh)
+   call b%locate_many_device(p(:, 1), p(:, 2), p(:, 3), cd, xd, sd)
+   yes = all(ch == cd) .and. all(xh == xd) .and. all(sh == sd) .and. any(ch(1, :) > 0_I4P)
+   endfunction located_3d
+
+   function located_2d(b) result(yes)
+   !< The points located on the device equal the host's, bit for bit, and some are inside.
+   type(curvilinear_block_2d_t), intent(inout) :: b                !< Block.
+   logical                                     :: yes              !< Equal.
+   integer(I4P), allocatable                   :: ch(:,:), cd(:,:), sh(:), sd(:) !< Cells, statuses.
+   real(R8P),    allocatable                   :: xh(:,:), xd(:,:) !< Local coordinates.
+   real(R8P)                                   :: p(NP, 2)         !< Points.
+   integer(I4P)                                :: i                !< Counter.
+
+   do i = 1, NP
+      p(i, :) = [0.023_R8P * i, 0.017_R8P * i]
+   enddo
+   call b%locate_many(p(:, 1), p(:, 2), ch, xh, sh)
+   call b%locate_many_device(p(:, 1), p(:, 2), cd, xd, sd)
+   yes = all(ch == cd) .and. all(xh == xd) .and. all(sh == sd) .and. any(ch(1, :) > 0_I4P)
+   endfunction located_2d
+
+   subroutine block_3d(b, n, side)
+   !< A skewed block of n^3 vertices over a cube of the given side, ready for the location.
+   type(curvilinear_block_t), intent(inout) :: b    !< Block.
+   integer(I4P),              intent(in)    :: n    !< Vertices per direction.
+   real(R8P),                 intent(in)    :: side !< Side.
+   real(R8P)                                :: x(n, n, n), y(n, n, n), z(n, n, n) !< Vertices.
+   integer(I4P)                             :: i, j, k !< Counters.
+
+   do k = 1, n
+      do j = 1, n
+         do i = 1, n
+            x(i, j, k) = side * (i - 1 + 0.1_R8P * (j - 1)) / (n - 1)
+            y(i, j, k) = side * (j - 1 + 0.1_R8P * (k - 1)) / (n - 1)
+            z(i, j, k) = side * real(k - 1, R8P) / (n - 1)
+         enddo
+      enddo
+   enddo
+   call b%initialize(x=x, y=y, z=z)
+   call b%build_search
+   endsubroutine block_3d
+
+   subroutine block_2d(b, n, side)
+   !< A skewed block of n^2 vertices over a square of the given side, ready for the location.
+   type(curvilinear_block_2d_t), intent(inout) :: b    !< Block.
+   integer(I4P),                 intent(in)    :: n    !< Vertices per direction.
+   real(R8P),                    intent(in)    :: side !< Side.
+   real(R8P)                                   :: u(n, n), v(n, n) !< Vertices.
+   integer(I4P)                                :: i, j !< Counters.
+
+   do j = 1, n
+      do i = 1, n
+         u(i, j) = side * (i - 1 + 0.1_R8P * (j - 1)) / (n - 1) ; v(i, j) = side * real(j - 1, R8P) / (n - 1)
+      enddo
+   enddo
+   call b%initialize(u=u, v=v)
+   call b%build_search
+   endsubroutine block_2d
 
    function same(s) result(yes)
    !< The device distances of the mapped surface s equal the host's, bit for bit.

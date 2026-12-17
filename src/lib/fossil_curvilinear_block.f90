@@ -17,7 +17,9 @@ module fossil_curvilinear_block
 !< and matched in a window of the tolerance (exact coincidence by default), singular faces first, then each uncovered
 !< vertex whose image is unique, with unique images of its face neighbours, seeds a transform that grows to the
 !< largest rectangle of the face on which every vertex maps onto a coincident vertex.
-use penf, only : I4P, R8P
+use, intrinsic :: iso_c_binding, only : c_loc
+use penf, only : I4P, I8P, R8P
+use fossil_device_map,     only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_record
 use fossil_block_geometry, only : hex_volume, hex_centroid, bilinear_face_vector, quad_area, quad_centroid, hex_validity, &
                                   quad_validity
 use fossil_block_locate,   only : cell_bvh_t, build_cell_bvh, locate_point_3d_oac, locate_point_2d_oac, LOC_INSIDE, &
@@ -72,7 +74,9 @@ type :: curvilinear_block_t
    integer(I4P),        allocatable :: cell_status(:)         !< Cell validity, linear cell index (build_search).
    real(R8P)                        :: orient = 1._R8P        !< Handedness (build_search).
    type(cell_bvh_t)                 :: search                 !< Cell-box hierarchy (build_search).
-   logical                          :: on_device = .false.    !< Arrays mapped by enter_device.
+   logical                          :: on_device = .false.    !< Set by enter_device; an assignment copies it: ask
+                                                              !< `get_is_on_device` (issue #130).
+   integer(I8P)                     :: device_key = 0_I8P     !< Its mapping in `fossil_device_map` (issue #130).
    real(R8P),           allocatable :: flat_x(:), flat_y(:), flat_z(:) !< Flat vertex copies (device).
    contains
       procedure, pass(self) :: initialize => initialize_3d    !< Set the vertices.
@@ -88,6 +92,7 @@ type :: curvilinear_block_t
       procedure, pass(self) :: locate_many_device => locate_many_device_3d !< Robust location on the device.
       procedure, pass(self) :: enter_device => enter_device_3d !< Map the search arrays to the device once.
       procedure, pass(self) :: exit_device => exit_device_3d  !< Release them.
+      procedure, pass(self) :: get_is_on_device => get_is_on_device_3d !< The block is mapped on the device (#130).
       procedure, pass(self) :: stencils => stencils_3d        !< Lagrange interpolation stencils.
       procedure, pass(self) :: quality => quality_3d          !< Cell quality metrics.
 endtype curvilinear_block_t
@@ -103,7 +108,9 @@ type :: curvilinear_block_2d_t
    integer(I4P),        allocatable :: cell_status(:)         !< Cell validity, linear cell index (build_search).
    real(R8P)                        :: orient = 1._R8P        !< Handedness (build_search).
    type(cell_bvh_t)                 :: search                 !< Cell-box hierarchy (build_search).
-   logical                          :: on_device = .false.    !< Arrays mapped by enter_device.
+   logical                          :: on_device = .false.    !< Set by enter_device; an assignment copies it: ask
+                                                              !< `get_is_on_device` (issue #130).
+   integer(I8P)                     :: device_key = 0_I8P     !< Its mapping in `fossil_device_map` (issue #130).
    real(R8P),           allocatable :: flat_u(:), flat_v(:)   !< Flat vertex copies (device).
    contains
       procedure, pass(self) :: initialize => initialize_2d    !< Set the vertices.
@@ -119,6 +126,7 @@ type :: curvilinear_block_2d_t
       procedure, pass(self) :: locate_many_device => locate_many_device_2d !< Robust location on the device.
       procedure, pass(self) :: enter_device => enter_device_2d !< Map the search arrays to the device once.
       procedure, pass(self) :: exit_device => exit_device_2d  !< Release them.
+      procedure, pass(self) :: get_is_on_device => get_is_on_device_2d !< The block is mapped on the device (#130).
       procedure, pass(self) :: stencils => stencils_2d        !< Lagrange interpolation stencils.
       procedure, pass(self) :: quality => quality_2d          !< Cell quality metrics.
 endtype curvilinear_block_2d_t
@@ -146,6 +154,7 @@ contains
    integer(I4P),               intent(out), optional :: status  !< BLOCK_STATUS_*.
    integer(I4P)                                      :: st      !< Status.
 
+   call self%exit_device ! the mapped arrays are replaced (issue #130)
    call self%destroy
    st = BLOCK_STATUS_OK
    if (any(shape(x) < 2) .or. any(shape(y) /= shape(x)) .or. any(shape(z) /= shape(x))) then
@@ -170,6 +179,7 @@ contains
    integer(I4P),                  intent(out), optional :: status !< BLOCK_STATUS_*.
    integer(I4P)                                         :: st     !< Status.
 
+   call self%exit_device ! the mapped arrays are replaced (issue #130)
    call self%destroy
    st = BLOCK_STATUS_OK
    if (any(shape(u) < 2) .or. any(shape(v) /= shape(u))) then
@@ -487,6 +497,7 @@ contains
    real(R8P)                                 :: c(3, 8)   !< Corners.
    integer(I4P)                              :: i, j, k, n !< Counters.
 
+   call self%exit_device ! the mapped arrays are rebuilt (issue #130)
    self%orient = self%orientation()
    call self%validity(st, orientation=self%orient)
    self%cell_status = reshape(st, [size(st)])
@@ -510,6 +521,7 @@ contains
    real(R8P)                                    :: c(2, 4) !< Corners.
    integer(I4P)                                 :: i, j, n !< Counters.
 
+   call self%exit_device ! the mapped arrays are rebuilt (issue #130)
    self%orient = self%orientation()
    call self%validity(st, orientation=self%orient)
    self%cell_status = reshape(st, [size(st)])
@@ -615,50 +627,115 @@ contains
    subroutine enter_device_3d(self)
    !< Map the location arrays to the device (after build_search) until exit_device: flat vertex copies, cell
    !< validity and the hierarchy (member arrays, never self; issue #20).
-   class(curvilinear_block_t), intent(inout) :: self !< Block.
+   !< No-op if already mapped. A copy of a mapped block, and a mapped block overwritten by an assignment, are mapped
+   !< afresh, after the old mappings that overlap their arrays are deleted (issue #130).
+   class(curvilinear_block_t), intent(inout), target :: self   !< Block.
+   type(device_ranges_t) :: ranges !< The arrays to map.
 
-   if (self%on_device) return
+   if (self%get_is_on_device()) return
+   call self%exit_device ! a copy of a mapped block: the flag only
    self%flat_x = reshape(self%x, [size(self%x)]) ; self%flat_y = reshape(self%y, [size(self%y)])
    self%flat_z = reshape(self%z, [size(self%z)])
+   call ranges%add(c_loc(self%flat_x), size(self%flat_x), storage_size(self%flat_x))
+   call ranges%add(c_loc(self%flat_y), size(self%flat_y), storage_size(self%flat_y))
+   call ranges%add(c_loc(self%flat_z), size(self%flat_z), storage_size(self%flat_z))
+   call ranges%add(c_loc(self%cell_status), size(self%cell_status), storage_size(self%cell_status))
+   call ranges%add(c_loc(self%search%node_lo), size(self%search%node_lo), storage_size(self%search%node_lo))
+   call ranges%add(c_loc(self%search%node_hi), size(self%search%node_hi), storage_size(self%search%node_hi))
+   call ranges%add(c_loc(self%search%left), size(self%search%left), storage_size(self%search%left))
+   call ranges%add(c_loc(self%search%right), size(self%search%right), storage_size(self%search%right))
+   call ranges%add(c_loc(self%search%first), size(self%search%first), storage_size(self%search%first))
+   call ranges%add(c_loc(self%search%last), size(self%search%last), storage_size(self%search%last))
+   call ranges%add(c_loc(self%search%order), size(self%search%order), storage_size(self%search%order))
+   call ranges%add(c_loc(self%search%cell_lo), size(self%search%cell_lo), storage_size(self%search%cell_lo))
+   call ranges%add(c_loc(self%search%cell_hi), size(self%search%cell_hi), storage_size(self%search%cell_hi))
+   call device_map_claim(ranges)
    !$acc enter data copyin(self%flat_x, self%flat_y, self%flat_z, self%cell_status, self%search%node_lo, &
    !$acc                   self%search%node_hi, self%search%left, self%search%right, self%search%first, &
    !$acc                   self%search%last, self%search%order, self%search%cell_lo, self%search%cell_hi)
+   call device_map_record(ranges, self%device_key)
    self%on_device = .true.
    endsubroutine enter_device_3d
 
    subroutine exit_device_3d(self)
-   !< Release the device copies of enter_device.
+   !< Release the device copies of enter_device. No-op if not mapped; on a copy of a mapped block it only clears the flag.
    class(curvilinear_block_t), intent(inout) :: self !< Block.
 
    if (.not. self%on_device) return
-   !$acc exit data delete(self%flat_x, self%flat_y, self%flat_z, self%cell_status, self%search%node_lo, &
-   !$acc                  self%search%node_hi, self%search%left, self%search%right, self%search%first, &
-   !$acc                  self%search%last, self%search%order, self%search%cell_lo, self%search%cell_hi)
-   deallocate(self%flat_x, self%flat_y, self%flat_z) ; self%on_device = .false.
+   if (self%get_is_on_device()) then
+      !$acc exit data delete(self%flat_x, self%flat_y, self%flat_z, self%cell_status, self%search%node_lo, &
+      !$acc                  self%search%node_hi, self%search%left, self%search%right, self%search%first, &
+      !$acc                  self%search%last, self%search%order, self%search%cell_lo, self%search%cell_hi)
+      call device_map_drop(self%device_key)
+   endif
+   deallocate(self%flat_x, self%flat_y, self%flat_z) ; self%on_device = .false. ; self%device_key = 0_I8P
    endsubroutine exit_device_3d
+
+   function get_is_on_device_3d(self) result(mapped)
+   !< Whether `enter_device` mapped this block and the mapping is current (issue #130): false for a copy of a mapped block,
+   !< and for a mapped block since overwritten by an assignment.
+   class(curvilinear_block_t), intent(in), target :: self   !< Block.
+   logical :: mapped !< On the device.
+
+   mapped = .false.
+   if (.not. self%on_device .or. .not. allocated(self%flat_x)) return
+   mapped = device_map_holds(c_loc(self%flat_x), self%device_key)
+   endfunction get_is_on_device_3d
 
    subroutine enter_device_2d(self)
    !< Map the location arrays to the device (after build_search) until exit_device.
-   class(curvilinear_block_2d_t), intent(inout) :: self !< Block.
+   !< No-op if already mapped. A copy of a mapped block, and a mapped block overwritten by an assignment, are mapped
+   !< afresh, after the old mappings that overlap their arrays are deleted (issue #130).
+   class(curvilinear_block_2d_t), intent(inout), target :: self   !< Block.
+   type(device_ranges_t) :: ranges !< The arrays to map.
 
-   if (self%on_device) return
+   if (self%get_is_on_device()) return
+   call self%exit_device ! a copy of a mapped block: the flag only
    self%flat_u = reshape(self%u, [size(self%u)]) ; self%flat_v = reshape(self%v, [size(self%v)])
+   call ranges%add(c_loc(self%flat_u), size(self%flat_u), storage_size(self%flat_u))
+   call ranges%add(c_loc(self%flat_v), size(self%flat_v), storage_size(self%flat_v))
+   call ranges%add(c_loc(self%cell_status), size(self%cell_status), storage_size(self%cell_status))
+   call ranges%add(c_loc(self%search%node_lo), size(self%search%node_lo), storage_size(self%search%node_lo))
+   call ranges%add(c_loc(self%search%node_hi), size(self%search%node_hi), storage_size(self%search%node_hi))
+   call ranges%add(c_loc(self%search%left), size(self%search%left), storage_size(self%search%left))
+   call ranges%add(c_loc(self%search%right), size(self%search%right), storage_size(self%search%right))
+   call ranges%add(c_loc(self%search%first), size(self%search%first), storage_size(self%search%first))
+   call ranges%add(c_loc(self%search%last), size(self%search%last), storage_size(self%search%last))
+   call ranges%add(c_loc(self%search%order), size(self%search%order), storage_size(self%search%order))
+   call ranges%add(c_loc(self%search%cell_lo), size(self%search%cell_lo), storage_size(self%search%cell_lo))
+   call ranges%add(c_loc(self%search%cell_hi), size(self%search%cell_hi), storage_size(self%search%cell_hi))
+   call device_map_claim(ranges)
    !$acc enter data copyin(self%flat_u, self%flat_v, self%cell_status, self%search%node_lo, self%search%node_hi, &
    !$acc                   self%search%left, self%search%right, self%search%first, self%search%last, &
    !$acc                   self%search%order, self%search%cell_lo, self%search%cell_hi)
+   call device_map_record(ranges, self%device_key)
    self%on_device = .true.
    endsubroutine enter_device_2d
 
    subroutine exit_device_2d(self)
-   !< Release the device copies of enter_device.
+   !< Release the device copies of enter_device. No-op if not mapped; on a copy of a mapped block it only clears the flag.
    class(curvilinear_block_2d_t), intent(inout) :: self !< Block.
 
    if (.not. self%on_device) return
-   !$acc exit data delete(self%flat_u, self%flat_v, self%cell_status, self%search%node_lo, self%search%node_hi, &
-   !$acc                  self%search%left, self%search%right, self%search%first, self%search%last, &
-   !$acc                  self%search%order, self%search%cell_lo, self%search%cell_hi)
-   deallocate(self%flat_u, self%flat_v) ; self%on_device = .false.
+   if (self%get_is_on_device()) then
+      !$acc exit data delete(self%flat_u, self%flat_v, self%cell_status, self%search%node_lo, self%search%node_hi, &
+      !$acc                  self%search%left, self%search%right, self%search%first, self%search%last, &
+      !$acc                  self%search%order, self%search%cell_lo, self%search%cell_hi)
+      call device_map_drop(self%device_key)
+   endif
+   deallocate(self%flat_u, self%flat_v) ; self%on_device = .false. ; self%device_key = 0_I8P
    endsubroutine exit_device_2d
+
+   function get_is_on_device_2d(self) result(mapped)
+   !< Whether `enter_device` mapped this block and the mapping is current (issue #130): false for a copy of a mapped block,
+   !< and for a mapped block since overwritten by an assignment.
+   class(curvilinear_block_2d_t), intent(in), target :: self   !< Block.
+   logical :: mapped !< On the device.
+
+   mapped = .false.
+   if (.not. self%on_device .or. .not. allocated(self%flat_u)) return
+   mapped = device_map_holds(c_loc(self%flat_u), self%device_key)
+   endfunction get_is_on_device_2d
 
    subroutine locate_many_device_3d(self, px, py, pz, cell, xi, status)
    !< The robust location on the device (OpenACC; serial without it), bit-identical to `locate_many`. With
@@ -677,7 +754,7 @@ contains
    real(R8P)                 :: p3(3)       !< Point.
    logical                   :: entered     !< Entered here.
 
-   entered = .not. self%on_device
+   entered = .not. self%get_is_on_device()
    if (entered) call self%enter_device
    n = size(px, kind=I4P) ; ni = self%ni ; nj = self%nj ; nnode = self%search%nnode
    vx => self%flat_x ; vy => self%flat_y ; vz => self%flat_z ; cst => self%cell_status
@@ -717,7 +794,7 @@ contains
    real(R8P)                 :: o, p2(2)    !< Orientation, point.
    logical                   :: entered     !< Entered here.
 
-   entered = .not. self%on_device
+   entered = .not. self%get_is_on_device()
    if (entered) call self%enter_device
    n = size(pu, kind=I4P) ; ni = self%ni ; nnode = self%search%nnode ; o = self%orient
    vu => self%flat_u ; vv => self%flat_v ; cst => self%cell_status

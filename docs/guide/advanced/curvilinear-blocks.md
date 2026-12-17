@@ -242,6 +242,12 @@ grid and a wavy 3-D O-grid. The counts of jumps and fallbacks are returned
 `_oac` procedures on plain arrays (the cell boxes, the tree, the vertices and
 the cell validity), so the CPU and the device run the same code and agree bit
 for bit (`block location device vs serial mismatches: 0` in the GPU gate).
+`enter_device` maps a block once for many calls (else each call maps it and
+releases it); `build_search` and `initialize` release the mapping. An
+assignment copies the block, not its mapping: `get_is_on_device()` is false
+for a copy of a mapped block, and for a mapped block overwritten by another,
+until its own `enter_device`
+([assignments](/guide/advanced/device-distance#known-limitations)).
 
 ## Interpolation stencils
 

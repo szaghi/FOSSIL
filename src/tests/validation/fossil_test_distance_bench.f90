@@ -1481,6 +1481,22 @@ contains
    print '(A,I0,A,I0,A,F9.2,A,F9.2,A)', 'block location: inside ', count(s1 == 1), ' of ', size(s1), ', serial ', &
          1e3_R8P * (t1 - t0) / rate, ' ms, device ', 1e3_R8P * (t2 - t1) / rate, ' ms (with copies)'
    if (count(s1 == 1) < 10000) mismatch = mismatch + 1
+   ! a copy of the mapped block, then the mapped block overwritten by a smaller one and restored (issue #130)
+   call blk(1)%enter_device
+   hb(1) = blk(1)
+   if (hb(1)%get_is_on_device()) mismatch = mismatch + 1
+   call hb(1)%enter_device
+   call hb(1)%locate_many_device(pu, pv, pw, c2, x2, s2)
+   mismatch = mismatch + count(any(c1 /= c2, dim=1) .or. any(x1 /= x2, dim=1) .or. s1 /= s2)
+   call hb(2)%initialize(bx(1:9, 1:5, 1:5), by(1:9, 1:5, 1:5), bz(1:9, 1:5, 1:5)) ; call hb(2)%build_search
+   hb(1) = hb(2)
+   call hb(1)%enter_device
+   hb(1) = blk(1)
+   if (hb(1)%get_is_on_device()) mismatch = mismatch + 1
+   call hb(1)%enter_device
+   call hb(1)%locate_many_device(pu, pv, pw, c2, x2, s2)
+   mismatch = mismatch + count(any(c1 /= c2, dim=1) .or. any(x1 /= x2, dim=1) .or. s1 /= s2)
+   call hb(1)%exit_device ; call blk(1)%exit_device
    ! hole flags (issue #72): the inner wavy wall of the O-grid (an open tube) cuts a 41^3 background block
    hb(1) = blk(1)
    rec%kind = TOPO_BOUNDARY ; rec%face = 3 ; rec%lo = [1, 1, 1] ; rec%hi = [65, 1, 17] ; rec%name = 'wall'
