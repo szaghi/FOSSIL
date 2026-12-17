@@ -9,6 +9,7 @@ use fossil_aabb_tree_object, only : aabb_tree_object, AABB_TREE_OCTREE, AABB_TRE
                                     wn_node_t, bvh_winding_number_oac
 use fossil_aabb_node_object, only : aabb_node_object, bvh_left_child_oac, bvh_right_child_oac, bvh_payload_first_oac, &
                                     bvh_payload_count_oac, bvh_box_distance_sq_oac
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_record
 use fossil_facet_object, only : facet_object, pnormal_payload_t,                               &
                                 pnormal_x_oac, pnormal_y_oac, pnormal_z_oac,                   &
                                 triangle_point_distance
@@ -68,6 +69,7 @@ use fossil_boolean, only : compute_boolean => boolean_compute, compute_self_unio
                            BOOL_UNION, BOOL_INTERSECT, BOOL_DIFFERENCE, BOOL_SYMDIFF, &
                            BOOL_STATUS_OK, BOOL_STATUS_CDT_FAILED, BOOL_STATUS_NOT_IMPLEMENTED, &
                            BOOL_STATUS_EMPTY_INPUT, BOOL_STATUS_NOT_CLOSED, BOOL_STATUS_INVALID_INPUT, weld_vertices
+use, intrinsic :: iso_c_binding, only : c_loc
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
 use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 use penf, only : I4P, I8P, R8P, MaxR8P, str
@@ -193,7 +195,9 @@ type :: surface_stl_object
    type(wn_node_t),         allocatable, public :: wn_payload(:)      !< Per-node fast-winding-number cache, indexed like aabb%node (issue #29). PUBLIC for !$acc directive access.
    integer(I4P),            allocatable, public :: body_payload(:)    !< Body of each facet (issue #37), device-mappable. PUBLIC for !$acc directive access.
    real(R8P),               allocatable, public :: tri_vertices(:,:)  !< Exact vertices of each facet [9, facets] (issue #40), device-mappable.
-   logical, public                          :: is_on_device=.false. !< Sentinel: true between matched enter_device / exit_device calls.
+   logical, public                          :: is_on_device=.false. !< Set by enter_device, cleared by exit_device; an
+                                                                   !< assignment copies it: ask `get_is_on_device` (#130).
+   integer(I8P), private                    :: device_key=0_I8P     !< Its mapping in `fossil_device_map` (issue #130).
    real(R8P),               allocatable, public :: feature_seg(:,:)   !< Feature-edge segments [6, n] (issue #61), device-mappable.
    real(R8P),               allocatable, public :: feature_box(:,:)   !< Their BVH node boxes [6, nn].
    integer(I4P),            allocatable, public :: feature_link(:,:)  !< Their BVH node links [4, nn].
@@ -273,6 +277,7 @@ type :: surface_stl_object
       procedure, pass(self) :: query_points_present            !< The query_many_device kernel on present arrays (#109).
       procedure, pass(self) :: second_feet_present !< Secondary feet on present arrays (issue #119).
       procedure, pass(self) :: is_curvature_built              !< build_curvature ran on the current facets (#109).
+      procedure, pass(self) :: get_is_on_device                !< The surface is mapped on the device (#130).
       procedure, pass(self) :: is_curvature_on_device          !< The shape operator is mapped on the device (#109).
       generic               :: probe_many => probe_many_one, probe_many_multi !< Probe points along the normal, with
                                                                !< visibility (issue #37); m lengths per point (WP1 step 01).
@@ -415,13 +420,25 @@ contains
    built = self%curvature_built
    endfunction is_curvature_built
 
-   pure function is_curvature_on_device(self) result(mapped)
+   function is_curvature_on_device(self) result(mapped)
    !< True if `enter_device` mapped the shape operator of `build_curvature` (#109 WP1 step 04).
    class(surface_stl_object), intent(in) :: self   !< Surface.
    logical                               :: mapped !< Mapped.
 
    mapped = self%curvature_on_device
+   if (mapped) mapped = self%get_is_on_device()
    endfunction is_curvature_on_device
+
+   function get_is_on_device(self) result(mapped)
+   !< Whether `enter_device` mapped this surface and the mapping is current (issue #130). False for a copy of a mapped
+   !< surface, and for a mapped surface since overwritten by an assignment: `enter_device` maps these afresh.
+   class(surface_stl_object), intent(in), target :: self   !< Surface.
+   logical                                       :: mapped !< On the device.
+
+   mapped = .false.
+   if (.not. self%is_on_device .or. .not. allocated(self%tri_vertices)) return
+   mapped = device_map_holds(c_loc(self%tri_vertices), self%device_key)
+   endfunction get_is_on_device
 
    pure function get_bmax(self) result(b)
    !< Return bmax (bounding-box maximum).
@@ -795,6 +812,7 @@ contains
    integer(I4P),              intent(out), optional :: status                !< 0=success (reserved for future use).
 
    if (present(status)) status = STATUS_OK
+   call self%exit_device                          ! the mapped arrays are rebuilt (issue #130)
    if (present(aabb_tree_kind)) call self%aabb%set_tree_kind(aabb_tree_kind)
    call drop_features(self)
    call drop_thin(self)
@@ -2288,7 +2306,7 @@ contains
       return
    endif
    if (n == 0_I4P) return
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_surface_stl_object%box_classify_many_device: surface not on device -- call enter_device first.'
       return
@@ -2683,7 +2701,7 @@ contains
    integer(I4P)              :: i, n, nmax !< Work.
 
    if (.not. many_args_ok(self, axis, a, b, t0, t1, t, facets, entering, counts, overflow, status)) return
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_surface_stl_object%line_crossings_many_device: surface not on device -- call enter_device first.'
       return
@@ -2788,14 +2806,14 @@ contains
       return
    endif
    want_pc = present(principal_curvatures) .or. present(principal_directions)
-   if (want_pc .and. .not. (self%is_on_device .and. self%curvature_on_device)) then
+   if (want_pc .and. .not. (self%get_is_on_device() .and. self%curvature_on_device)) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'query_many_device(principal_curvatures=, principal_directions=): build_curvature, then '// &
                            'enter_device, first'
       return
    endif
    if (present(feature_distances)) then ! distance to the nearest feature edge (issue #61), on the device
-      if (.not. (self%is_on_device .and. self%features_on_device) .or. size(feature_distances) /= size(points)) then
+      if (.not. (self%get_is_on_device() .and. self%features_on_device) .or. size(feature_distances) /= size(points)) then
          if (present(status)) status = STATUS_INVALID_INPUT
          write(stderr, '(A)') 'query_many_device(feature_distances=): build_features, then enter_device, first'
          return
@@ -2825,7 +2843,7 @@ contains
       return
    endif
    if (n == 0_I4P) return
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_surface_stl_object%query_many_device: surface not on device -- call enter_device first.'
       return
@@ -3246,7 +3264,7 @@ contains
       if (present(status)) status = STATUS_INVALID_INPUT
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_surface_stl_object%probe_many_device: surface not on device -- call enter_device first.'
       return
@@ -3324,7 +3342,7 @@ contains
       if (present(status)) status = STATUS_INVALID_INPUT
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_surface_stl_object%image_points_device: surface not on device -- call enter_device first.'
       return
@@ -3489,7 +3507,7 @@ contains
    if (present(tolerance)) tol = tolerance
    if (.not. ieee_is_finite(tol) .or. tol < 0._R8P) return
    bvh = visibility_kernel_ok(self)
-   if (dev .and. (.not. bvh .or. .not. self%is_on_device)) then
+   if (dev .and. (.not. bvh .or. .not. self%get_is_on_device())) then
       write(stderr, '(A)') 'fossil_surface_stl_object%segments_visible: device path refused -- needs enter_device and '// &
                            'a SAH BVH.'
       return
@@ -3958,8 +3976,12 @@ contains
    !< data copyin` of the four flat arrays the GPU distance kernel reads:
    !< `self%aabb%node`, `self%aabb%payload`, `self%pnormal_payload` (pseudo-normal
    !< sign) and `self%wn_payload` (fast-winding-number sign, issue #30). Idempotent:
-   !< if `self%is_on_device` is already true, the call is a no-op (a second
+   !< on a surface already mapped the call is a no-op (a second
    !< `enter data copyin` would create a refcount the user did not ask for).
+   !<
+   !< A copy of a mapped surface is not mapped, and a mapped surface overwritten by
+   !< an assignment no longer is (issue #130, `get_is_on_device`): both are mapped
+   !< afresh here, after the old mappings that overlap their arrays are deleted.
    !<
    !< This is the explicit half of the explicit/implicit API split: the caller
    !< pays the copyin cost exactly once, at a point of their choosing (typically
@@ -3975,9 +3997,11 @@ contains
    !<    wn_payload populated).
    !<    Called on an empty surface, the routine returns without touching the
    !<    device.
-   class(surface_stl_object), intent(inout) :: self !< File STL.
+   class(surface_stl_object), intent(inout), target :: self   !< File STL.
+   type(device_ranges_t)                            :: ranges !< The arrays to map.
 
-   if (self%is_on_device) return
+   if (self%get_is_on_device()) return
+   call self%exit_device ! a copy of a mapped surface: the flags only
    if (self%facets_number <= 0_I4P) return
    if (self%aabb%get_tree_kind() /= AABB_TREE_SAH_BVH) then
       write(stderr, '(A)') 'fossil_surface_stl_object%enter_device: refused -- device path requires AABB_TREE_SAH_BVH.'
@@ -3990,6 +4014,27 @@ contains
    if (.not. allocated(self%body_payload))    return
    if (.not. allocated(self%tri_vertices))    return
 
+   call ranges%add(c_loc(self%aabb%node), size(self%aabb%node), storage_size(self%aabb%node))
+   call ranges%add(c_loc(self%aabb%payload), size(self%aabb%payload), storage_size(self%aabb%payload))
+   call ranges%add(c_loc(self%pnormal_payload), size(self%pnormal_payload), storage_size(self%pnormal_payload))
+   call ranges%add(c_loc(self%wn_payload), size(self%wn_payload), storage_size(self%wn_payload))
+   call ranges%add(c_loc(self%body_payload), size(self%body_payload), storage_size(self%body_payload))
+   call ranges%add(c_loc(self%tri_vertices), size(self%tri_vertices), storage_size(self%tri_vertices))
+   if (self%features_built) then
+      call ranges%add(c_loc(self%feature_seg), size(self%feature_seg), storage_size(self%feature_seg))
+      call ranges%add(c_loc(self%feature_box), size(self%feature_box), storage_size(self%feature_box))
+      call ranges%add(c_loc(self%feature_link), size(self%feature_link), storage_size(self%feature_link))
+   endif
+   if (self%thin_built) then
+      call ranges%add(c_loc(self%thin_pay), size(self%thin_pay), storage_size(self%thin_pay))
+      call ranges%add(c_loc(self%thin_node), size(self%thin_node), storage_size(self%thin_node))
+   endif
+   if (self%curvature_built) then
+      call ranges%add(c_loc(self%curv_k), size(self%curv_k), storage_size(self%curv_k))
+      call ranges%add(c_loc(self%curv_d), size(self%curv_d), storage_size(self%curv_d))
+      call ranges%add(c_loc(self%curv_vid), size(self%curv_vid), storage_size(self%curv_vid))
+   endif
+   call device_map_claim(ranges)
    !$acc enter data copyin(self%aabb%node, self%aabb%payload, self%pnormal_payload, self%wn_payload, self%body_payload, &
    !$acc&                  self%tri_vertices)
    if (self%features_built) then                 ! the feature-edge tree, if built (issue #61)
@@ -4004,6 +4049,7 @@ contains
       !$acc enter data copyin(self%curv_k, self%curv_d, self%curv_vid)
       self%curvature_on_device = .true.
    endif
+   call device_map_record(ranges, self%device_key)
    self%is_on_device = .true.
    endsubroutine enter_device
 
@@ -4013,26 +4059,28 @@ contains
    !< arrays previously copied in. Idempotent on `is_on_device=.false.`
    !< (returns without acting). NOT called by `destroy` (elemental, so it cannot
    !< hold `!$acc exit data`, see its @warning): the caller must call it before
-   !< the surface is destroyed or goes out of scope, and before any operation
-   !< that rebuilds the tree (`analyze` and its callers).
+   !< the surface is destroyed or goes out of scope; `analyze` calls it. On a copy
+   !< of a mapped surface it only clears the flags (issue #130).
    class(surface_stl_object), intent(inout) :: self !< File STL.
 
    if (.not. self%is_on_device) return
 
-   !$acc exit data delete(self%aabb%node, self%aabb%payload, self%pnormal_payload, self%wn_payload, self%body_payload, &
-   !$acc&                 self%tri_vertices)
-   if (self%features_on_device) then
-      !$acc exit data delete(self%feature_seg, self%feature_box, self%feature_link)
-      self%features_on_device = .false.
+   if (self%get_is_on_device()) then
+      !$acc exit data delete(self%aabb%node, self%aabb%payload, self%pnormal_payload, self%wn_payload, self%body_payload, &
+      !$acc&                 self%tri_vertices)
+      if (self%features_on_device) then
+         !$acc exit data delete(self%feature_seg, self%feature_box, self%feature_link)
+      endif
+      if (self%thin_on_device) then
+         !$acc exit data delete(self%thin_pay, self%thin_node)
+      endif
+      if (self%curvature_on_device) then
+         !$acc exit data delete(self%curv_k, self%curv_d, self%curv_vid)
+      endif
+      call device_map_drop(self%device_key)
    endif
-   if (self%thin_on_device) then
-      !$acc exit data delete(self%thin_pay, self%thin_node)
-      self%thin_on_device = .false.
-   endif
-   if (self%curvature_on_device) then
-      !$acc exit data delete(self%curv_k, self%curv_d, self%curv_vid)
-      self%curvature_on_device = .false.
-   endif
+   self%features_on_device = .false. ; self%thin_on_device = .false. ; self%curvature_on_device = .false.
+   self%device_key = 0_I8P
    self%is_on_device = .false.
    endsubroutine exit_device
 
@@ -4118,7 +4166,7 @@ contains
       return
    endif
    if (n == 0_I4P) return
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       ! Refuse cleanly rather than relying on the OpenACC runtime's "present"
       ! abort message: more discoverable, and the host-side check costs nothing.
       if (present(status)) status = STATUS_INVALID_INPUT
@@ -4291,9 +4339,9 @@ contains
 
    if (present(status)) status = STATUS_OK
    n = size(points, kind=I4P)
-   if (size(distances) /= n .or. size(bodies) /= n .or. .not. self%is_on_device) then
+   if (size(distances) /= n .or. size(bodies) /= n .or. .not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
-      if (.not. self%is_on_device) write(stderr, '(A)') 'wall_distance_many_device: surface not on device.'
+      if (.not. self%get_is_on_device()) write(stderr, '(A)') 'wall_distance_many_device: surface not on device.'
       return
    endif
    co = huge(1._R8P) ; if (present(cutoff)) co = cutoff
@@ -4386,8 +4434,8 @@ contains
    logical                                  :: was_on_device !< Device copy to refresh.
 
    if (self%facets_number == 0_I4P) return
-   was_on_device = self%is_on_device
-   if (was_on_device) call self%exit_device
+   was_on_device = self%get_is_on_device()
+   call self%exit_device                          ! on a copy of a mapped surface: the flags only
    call drop_features(self)                       ! the feature tree is stale (issue #61)
    do f = 1_I4P, self%facets_number
       do k = 1, 3
@@ -4439,8 +4487,8 @@ contains
    if (self%facets_number == 0_I4P) return
    if (size(positions, 1) /= 3 .or. size(positions, 2) /= self%vertex_pool%vertex_count()) return
    if (.not. all(ieee_is_finite(positions))) return
-   was_on_device = self%is_on_device
-   if (was_on_device) call self%exit_device
+   was_on_device = self%get_is_on_device()
+   call self%exit_device                          ! on a copy of a mapped surface: the flags only
    curvature = self%curvature_built
    call drop_features(self)
    call drop_thin(self)
@@ -5827,7 +5875,7 @@ contains
    if (self%facets_number == 0_I4P .or. other%facets_number == 0_I4P) return
    eval_other%surface => other
    if (present(device)) eval_other%device = device
-   if (eval_other%device .and. .not. other%is_on_device) return
+   if (eval_other%device .and. .not. other%get_is_on_device()) return
    call deviation_mesh(self, v, fv)
    spa = 4._R8P * self%facets_number / max(self%area, tiny(1._R8P))
    if (present(samples_per_area)) spa = samples_per_area
@@ -6079,6 +6127,7 @@ contains
    !< Forget the feature-edge tree (the geometry changed). The device copy, if any, is released by exit_device.
    type(surface_stl_object), intent(inout) :: self !< Surface.
 
+   if (self%is_on_device .and. .not. self%get_is_on_device()) call self%exit_device ! a copy: the flags only
    if (self%features_on_device) return            ! released by exit_device first (as the other mapped arrays)
    if (allocated(self%feature_seg)) deallocate(self%feature_seg)
    if (allocated(self%feature_box)) deallocate(self%feature_box)
@@ -6128,7 +6177,7 @@ contains
 
    touched = .false.
    if (present(status)) status = STATUS_INVALID_INPUT
-   if (.not. (self%is_on_device .and. self%features_on_device) .or. size(lo, 1) /= 3 .or. size(hi, 1) /= 3 .or. &
+   if (.not. (self%get_is_on_device() .and. self%features_on_device) .or. size(lo, 1) /= 3 .or. size(hi, 1) /= 3 .or. &
        size(lo, 2) /= size(hi, 2) .or. size(touched) /= size(lo, 2)) then
       write(stderr, '(A)') 'box_feature_many_device: build_features, then enter_device, first'
       return
@@ -6243,6 +6292,7 @@ contains
    !< Forget the stored shape operator (the vertices changed). The device copy, if any, is released by exit_device.
    type(surface_stl_object), intent(inout) :: self !< Surface.
 
+   if (self%is_on_device .and. .not. self%get_is_on_device()) call self%exit_device ! a copy: the flags only
    if (self%curvature_on_device) return
    if (allocated(self%curv_k)) deallocate(self%curv_k)
    if (allocated(self%curv_d)) deallocate(self%curv_d)
@@ -6254,6 +6304,7 @@ contains
    !< Forget the stored local sizes (the facets changed). The device copy, if any, is released by exit_device.
    type(surface_stl_object), intent(inout) :: self !< Surface.
 
+   if (self%is_on_device .and. .not. self%get_is_on_device()) call self%exit_device ! a copy: the flags only
    if (self%thin_on_device) return
    if (allocated(self%thin_pay)) deallocate(self%thin_pay)
    if (allocated(self%thin_node)) deallocate(self%thin_node)
@@ -6307,7 +6358,7 @@ contains
 
    touched = .false.
    if (present(status)) status = STATUS_INVALID_INPUT
-   if (.not. (self%is_on_device .and. self%thin_on_device) .or. size(lo, 1) /= 3 .or. size(hi, 1) /= 3 .or. &
+   if (.not. (self%get_is_on_device() .and. self%thin_on_device) .or. size(lo, 1) /= 3 .or. size(hi, 1) /= 3 .or. &
        size(lo, 2) /= size(hi, 2) .or. size(touched) /= size(lo, 2)) then
       write(stderr, '(A)') 'box_thin_many_device: build_thin, then enter_device, first'
       return
@@ -7966,6 +8017,7 @@ contains
       deallocate(map)
       call part%destroy
    enddo
+   call self%exit_device ! issue #130
    call self%destroy
    if (size(names) > 0) self%header = names(1)
    call move_alloc(names, self%patch_names)

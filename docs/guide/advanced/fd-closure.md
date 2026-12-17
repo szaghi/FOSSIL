@@ -325,7 +325,8 @@ queries, wall data, probes, curvature, ILW crossings), each into a work table, a
 merges are copies and comparisons, the same kernels on both paths, so host and device agree bit for bit. The clearance
 is one query of the owners' feet per other body, the visibility one segment test per probe and other body. A body costs
 about one single-body table at the union's ghosts. The surfaces (curves) of the array are mapped themselves: a copy of
-a mapped surface is not mapped, so map the array's elements (`call bodies(b)%enter_device`), not the originals.
+a mapped surface is not mapped, so map the array's elements (`call bodies(b)%enter_device`), not the originals
+([assignments](/guide/advanced/device-distance#known-limitations)).
 
 **Validation.** The validation program `fossil_val_bodies` (a geometry study, no flow solve; about 4 s at -O2,
 0.1 GB) checks the rule on bodies far apart and across narrow gaps.

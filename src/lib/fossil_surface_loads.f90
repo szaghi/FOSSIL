@@ -204,7 +204,7 @@ contains
                                          allocated(surface%aabb%node) .and. allocated(surface%aabb%payload))) then
          write(stderr, '(A)') 'fossil load_samples_3d: refused -- the probes need the SAH BVH'
          st = STATUS_INVALID_INPUT
-      elseif (dev .and. .not. surface%is_on_device) then
+      elseif (dev .and. .not. surface%get_is_on_device()) then
          write(stderr, '(A)') 'fossil load_samples_3d: device path refused -- call surface%enter_device first'
          st = STATUS_INVALID_INPUT
       endif
@@ -319,7 +319,7 @@ contains
                      allocated(surfaces(b)%aabb%payload))) then
          write(stderr, '(A,I0,A)') 'fossil load_samples_3d_bodies: refused -- surface ', b, ' has no SAH BVH'
          st = STATUS_INVALID_INPUT
-      elseif (dev .and. .not. surfaces(b)%is_on_device) then
+      elseif (dev .and. .not. surfaces(b)%get_is_on_device()) then
          write(stderr, '(A,I0,A)') 'fossil load_samples_3d_bodies: device path refused -- call surface%enter_device '// &
                                    'first (surface ', b, ')'
          st = STATUS_INVALID_INPUT

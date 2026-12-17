@@ -17,7 +17,8 @@ The surface goes to the device once, then each batch moves only its points in an
 
 - `enter_device` copies the flat arrays the device kernels read: the BVH nodes, the triangle payload, the
   pseudo-normals, the winding-number cache, the bodies and the exact facet vertices (plus the feature-edge and thin
-  trees of chapter 12 if they were built). A second call is a no-op; `is_on_device` tells whether the copy exists.
+  trees of chapter 12 if they were built). A second call is a no-op; `get_is_on_device()` tells whether the copy exists. An
+  assignment copies the surface, not its device copy: `enter_device` the new one too.
 - The surface must be analyzed with the SAH BVH, the default tree of `load_from_file`.
 
 <<< @/examples/snippets/tut16_a_batch-batch.f90
@@ -61,7 +62,7 @@ instead of silently falling back to the host.
 - `SIGN_RAY_INTERSECTIONS` and `SIGN_SOLID_ANGLE` need a ray traversal or an O(N) sum that is not ported: the call
   returns `status /= STATUS_OK` and writes the reason on stderr (the first `refused` line of the run).
 - An octree (`aabb_tree_kind=AABB_TREE_OCTREE`) stays on the host: `enter_device` writes a message and
-  `is_on_device` stays false. The device scope is the SAH BVH only.
+  `get_is_on_device()` stays false. The device scope is the SAH BVH only.
 - `exit_device` releases the device copies. `destroy` does not: call it before the surface is destroyed or goes out
   of scope, and before `analyze` or anything else that rebuilds the tree. `move` (chapter 11) refreshes the device
   copy itself.

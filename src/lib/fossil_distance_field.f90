@@ -950,7 +950,7 @@ contains
    logical                                         :: was_resident   !< Surface already on the device.
 
    if (use_device) then
-      was_resident = surface%is_on_device
+      was_resident = surface%get_is_on_device()
       if (.not. was_resident) call surface%enter_device
       call surface%distance_many_device(points=points, distances=d, is_signed=is_signed, sign_algorithm=sign_algorithm, &
                                         is_square_root=.true., status=status)
@@ -999,7 +999,7 @@ contains
    logical                                         :: was_resident   !< Surface already on the device.
 
    if (use_device) then
-      was_resident = surface%is_on_device
+      was_resident = surface%get_is_on_device()
       if (.not. was_resident) call surface%enter_device
       call surface%query_many_device(points=points, distances=d, closest_points=cp, facets=id, normals=nrm, &
                                      is_signed=is_signed, sign_algorithm=sign_algorithm, status=status)

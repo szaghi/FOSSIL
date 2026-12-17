@@ -559,15 +559,27 @@ and mapping the arrays again) measured the same, so the arrays are mapped afresh
     `probe_many_device` and `image_points_device`);
   - the winding-number value itself (`winding_number`, `winding_number_many`):
     on the device the fast winding number is used only for the sign.
-- **No automatic coherence.** The device copy is a snapshot taken by
-  `enter_device`, and nothing checks that it is still current. Operations
-  that rebuild the tree (`analyze` and the procedures that call it:
-  `sanitize`, `clip`, `merge_solids`, `adopt_facets`, `load_from_file`)
-  reallocate the host arrays behind the device mapping. The transforms
-  (`translate`, `rotate`, `mirror`, `resize`) do not rebuild the tree at
-  all, so after them the tree is stale on the host as well, until `analyze`
-  runs. In both cases: `exit_device`, change the surface, `analyze` if
-  needed, `enter_device` again.
+- **The device copy is a snapshot** taken by `enter_device`. `move` and
+  `update_vertices` refresh it. Operations that rebuild the tree (`analyze`
+  and the procedures that call it: `sanitize`, `clip`, `merge_solids`,
+  `adopt_facets`, `load_from_file`) release it: call `enter_device` again.
+  The transforms (`translate`, `rotate`, `mirror`, `resize`) do not rebuild
+  the tree at all, so after them the tree is stale on the host as well,
+  until `analyze` runs.
+- **An assignment copies the surface, not the mapping**
+  ([#130](https://github.com/szaghi/FOSSIL/issues/130)).
+  `get_is_on_device()` tells whether a surface is mapped with its present
+  arrays; the component `is_on_device` is only a flag, which an assignment
+  copies too. The same holds for `curve_object`.
+  - After `b = a`, with `a` mapped, `b` is not mapped: its device queries
+    are refused until `call b%enter_device`. `b%exit_device` leaves `a`
+    mapped.
+  - After `a = r`, with `a` mapped, `a` is no longer mapped:
+    `call a%enter_device` maps its new arrays. Up to v3.5.0 the device could
+    go on answering for the old ones, with no message.
+  - Call `exit_device` before overwriting a mapped surface all the same: its
+    old arrays stay in device memory otherwise, until a later mapping takes
+    their host addresses.
 - **`destroy` does not release the device copy** (see
   [Release](#release)).
 - **Bounded tree depth.** The traversal uses a fixed stack of 128 entries

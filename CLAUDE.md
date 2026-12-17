@@ -68,6 +68,13 @@ Device-code rules (issue #20; see the comments in the named files):
   `bvh_winding_number_oac` with `FOUR_PI` / `DEFAULT_BETA` exported by
   `fossil_winding_number`, so the CPU and device paths share routine and
   constants: keep it that way, or bit-exactness breaks.
+- What is mapped is recorded in `fossil_device_map` (issue #130): a unique key per mapping with the host address and size
+  of each array. `get_is_on_device()` (surface, curve, blocks) is true only while the record has the object's key at its
+  array's address, so a copy, an overwritten object and one restored from an older copy are not mapped; ask it, never the
+  flag `is_on_device`. `enter_device` first deletes the old mappings that overlap its arrays (`device_map_claim`, the C
+  runtime's `acc_delete` by recorded address: `enter data copyin` of a stale present array copies nothing, of a larger
+  one aborts). A new mapped array goes in three places: `ranges%add`, `enter data`, `exit data`. Test
+  `fossil_test_device_copies`.
 - No `norm2` intrinsic in device code, and above all none of an array constructor: nvfortran 26.9's device
   `norm2([x, y])` returns 0 (`-O0` and `-O2`; `sum`/`maxval` of the same constructor are right), and the device
   `norm2` of an array is 1 ulp off the host's. Use an explicit replica (`norm2_xy` in `fossil_cut_cells_2d`).

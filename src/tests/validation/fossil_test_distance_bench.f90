@@ -145,6 +145,7 @@ integer                       :: line_mismatch             !< Grid-line crossing
 integer                       :: posed_mismatch            !< Posed queries: device vs CPU mismatches (issue #41).
 integer                       :: probe_mismatch            !< Probes and images: device vs CPU mismatches (WP1 step 01).
 integer                       :: segvis_mismatch           !< Visibility of arbitrary segments: device vs CPU (#127).
+integer                       :: copies_mismatch           !< Copies and assignments of a mapped surface (#130).
 integer                       :: curvature_mismatch        !< Shape operator at the feet: device vs CPU mismatches (step 03).
 integer                       :: closure_mismatch          !< Closure table: device vs CPU mismatches (WP1 step 04).
 integer                       :: closure_ghosts            !< Ghosts of the closure-table case.
@@ -382,6 +383,8 @@ call probe_case(mismatch=probe_mismatch)
 rich_ok = rich_ok .and. probe_mismatch == 0
 call segvis_case(mismatch=segvis_mismatch)
 rich_ok = rich_ok .and. segvis_mismatch == 0
+call copies_case(mismatch=copies_mismatch)
+rich_ok = rich_ok .and. copies_mismatch == 0
 call curvature_case(mismatch=curvature_mismatch)
 rich_ok = rich_ok .and. curvature_mismatch == 0
 call closure_case(mismatch=closure_mismatch, ghosts=closure_ghosts)
@@ -515,6 +518,7 @@ print '(A,I0)',      '   line crossings device vs serial mismatches: ', line_mis
 print '(A,I0)',      '   posed device vs serial mismatches: ', posed_mismatch
 print '(A,I0)',      '   probe device vs serial mismatches: ', probe_mismatch
 print '(A,I0)',      '   segments visible device vs serial mismatches: ', segvis_mismatch
+print '(A,I0)',      '   copies device vs serial mismatches: ', copies_mismatch
 print '(A,I0)',      '   curvature device vs serial mismatches: ', curvature_mismatch
 print '(A,I0,A,I0,A)', '   closure device vs serial mismatches: ', closure_mismatch, '  (', closure_ghosts, ' ghosts)'
 print '(A,I0,A,I0,A)', '   deformed closure device vs serial mismatches: ', deformed_mismatch, '  (', deformed_ghosts, &
@@ -605,6 +609,59 @@ contains
    call surface%exit_device
    mismatch = count(d1 /= d2) + count(c1 /= c2) + count(n1 /= n2) + count(f1 /= f2)
    endsubroutine posed_case
+
+   subroutine copies_case(mismatch)
+   !< Copies and assignments of a mapped surface (issue #130), on the bench body and on cube-01 (48 facets, so smaller and
+   !< larger arrays overwrite the mapped ones): a copy, a mapped surface overwritten by another and back, restored after a
+   !< `move`, overwritten by its moved copy, rebuilt. After each `enter_device`, the device distances against the host's,
+   !< bitwise.
+   integer, intent(out)     :: mismatch   !< Mismatches.
+   type(surface_stl_object) :: a, b, cube !< Mapped surface, copy, the other body.
+   type(rigid_pose_t)       :: q          !< Motion.
+
+   mismatch = 0
+   q = pose_from_axis_angle([0.2_R8P, -0.3_R8P, 1._R8P], 0.7_R8P, [0.1_R8P, 0.2_R8P, -0.3_R8P])
+   call cube%load_from_file(file_name='src/tests/cube-01.stl', guess_format=.true.)
+   a = surface
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   b = a                                          ! a copy is not mapped, its exit leaves the original
+   if (b%get_is_on_device()) mismatch = mismatch + 1
+   call b%exit_device ; mismatch = mismatch + compare(a)
+   b = a
+   call b%enter_device ; mismatch = mismatch + compare(b) + compare(a)
+   call b%exit_device ; mismatch = mismatch + compare(a)
+   a = cube                                       ! overwritten by another body, then by the first one
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   a = surface
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   b = a                                          ! saved, moved, restored
+   call a%move(q) ; mismatch = mismatch + compare(a)
+   a = b
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   b = a                                          ! overwritten by its moved copy
+   call b%move(q)
+   a = b
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   call a%resize(x=1.5_R8P, y=1.5_R8P, z=1.5_R8P) ! rebuilt while mapped
+   call a%analyze
+   call a%enter_device ; mismatch = mismatch + compare(a)
+   call a%exit_device
+   endsubroutine copies_case
+
+   function compare(s) result(bad)
+   !< Device against host distances of a mapped surface at up to 500 of the query points.
+   type(surface_stl_object), intent(inout) :: s           !< Surface.
+   integer                                 :: bad         !< Mismatches (every point if not mapped).
+   real(R8P), allocatable                  :: dh(:), dd(:) !< Host, device.
+   integer(I4P)                            :: n, st       !< Points, status.
+
+   n = min(500_I4P, size(points, kind=I4P))
+   allocate(dh(n), dd(n))
+   dd = -1._R8P
+   call s%distance_many(points=points(1:n), distances=dh, is_signed=.true.)
+   call s%distance_many_device(points=points(1:n), distances=dd, is_signed=.true., status=st)
+   bad = count(dh /= dd) + abs(st)
+   endfunction compare
 
    subroutine segvis_case(mismatch)
    !< segments_visible(device=.true.) vs the host (#127): segments from every bench point to the far corner of the box
@@ -1911,7 +1968,7 @@ contains
    integer(I4P)              :: st                     !< Status.
 
    mismatch = 0
-   sb(1) = surface ; sb(1)%is_on_device = .false. ! a copy: not the mapped arrays
+   sb(1) = surface ! a copy: not mapped
    sb(2) = sb(1)
    b0 = surface%get_bmin() ; b1 = surface%get_bmax()
    ext = (b1%x - b0%x) + (b1%y - b0%y) + (b1%z - b0%z)

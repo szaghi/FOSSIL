@@ -19,7 +19,7 @@ integer(I4P)                  :: i, j, k, p, s, status
 call surface%load_from_file(file_name='dragon-placed.stl', guess_format=.true.)  ! SAH BVH: the device tree
 call surface%enter_device                                   ! copy the flat BVH arrays to the device, once
 call surface%enter_device                                   ! a second call is a no-op
-print '(A,L1)', 'on the device: ', surface%is_on_device
+print '(A,L1)', 'on the device: ', surface%get_is_on_device()
 allocate(points(n**3), d_pn(n**3), d_fwn(n**3), d_host(n**3))
 p = 0
 do k = 1, n ; do j = 1, n ; do i = 1, n                     ! x fastest, z slowest: slice k is contiguous
@@ -51,9 +51,9 @@ call surface%distance_many_device(points=points, distances=d_host, is_signed=.tr
 print '(A,L1)', 'ray-intersection sign on the device refused: ', status /= STATUS_OK
 call octree%load_from_file(file_name='dragon-placed.stl', guess_format=.true., aabb_tree_kind=AABB_TREE_OCTREE)
 call octree%enter_device                                    ! the device traverses the SAH BVH only: refused
-print '(A,L1)', 'octree on the device: ', octree%is_on_device
+print '(A,L1)', 'octree on the device: ', octree%get_is_on_device()
 call surface%exit_device                                    ! release the device copies, before destroy or analyze
-print '(A,L1)', 'after exit_device: ', surface%is_on_device
+print '(A,L1)', 'after exit_device: ', surface%get_is_on_device()
 call draw_figures
 contains
    subroutine draw_figures

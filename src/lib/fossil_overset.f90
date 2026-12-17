@@ -615,7 +615,7 @@ contains
    off = 0._R8P ; if (present(offset)) off = offset
    dev = .false. ; if (present(device)) dev = device
    entered = .false.
-   if (dev .and. .not. cutter%is_on_device) then
+   if (dev .and. .not. cutter%get_is_on_device()) then
       call cutter%enter_device ; entered = .true.
    endif
    allocate(holes(size(blocks)))

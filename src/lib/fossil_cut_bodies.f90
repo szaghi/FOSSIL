@@ -134,7 +134,7 @@ contains
    if (present(status)) status = STATUS_OK
    if (present(overlap)) overlap = .false.
    if (present(contacts)) contacts = 0_I4P
-   if (merged%is_on_device) call merged%exit_device
+   if (merged%get_is_on_device()) call merged%exit_device
    ns = size(surfaces, kind=I4P)
    if (ns < 1_I4P .or. size(poses, kind=I4P) /= ns) then
       merged = empty
@@ -154,7 +154,6 @@ contains
          facet_body(offset(s) + f) = s ; facet_sub_body(offset(s) + f) = surfaces(s)%facet_body(f)
       enddo
       work = surfaces(s)
-      work%is_on_device = .false. ! a copy: its host arrays are not the mapped ones (move would release the original's)
       call work%move(poses(s))    ! the placement of `move`, bit for bit
       if (s == 1_I4P) then
          merged = work
@@ -167,7 +166,6 @@ contains
          endif
       endif
    enddo
-   merged%is_on_device = .false.
    if (present(overlap) .or. present(contacts)) then
       call overlap_3d(surfaces, merged, offset, ov, st)
       if (present(overlap)) overlap = ov

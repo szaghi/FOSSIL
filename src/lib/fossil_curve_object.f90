@@ -26,6 +26,7 @@ module fossil_curve_object
 !<
 !< Exactness. Metrics are plain floating point. Nesting (and so orientation validity) uses the
 !< exact `orient2d_xy` crossing test, so every loop gets the same answer from every query.
+use fossil_device_map,         only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_record
 use fossil_box_query,          only : curve_box_contact_oac, curve_box_thin_oac, cell_bands, cell_components, BOX_NONE, &
                                      BOX_CUT, BOX_INSIDE, BOX_OUTSIDE
 use fossil_line_query,         only : curve_line_crossings_oac, line_crossing_before_2d
@@ -50,7 +51,8 @@ use fossil_segment_bvh,        only : segment_bvh, FEATURE_VERTEX_START, FEATURE
                                      segment_closest_oac, segment_winding_number_oac, box_d2_oac, STACK_SIZE
 use fossil_surface_stl_object, only : STATUS_OK, STATUS_INVALID_INPUT, STATUS_FILE_NOT_FOUND, STATUS_FILE_OPEN_FAIL, &
                                      SIGN_PSEUDO_NORMAL, SIGN_FAST_WINDING_NUMBER
-use penf,                      only : I4P, R8P
+use penf,                      only : I4P, I8P, R8P
+use, intrinsic :: iso_c_binding, only : c_loc
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
 use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
@@ -109,7 +111,8 @@ type :: curve_object
    real(R8P)                 :: perimeter = 0._R8P  !< Total length.
    real(R8P)                 :: centroid(2) = 0._R8P !< Centroid of the solid region (u, v).
    type(segment_bvh)         :: bvh                 !< SAH BVH over the segments.
-   logical                   :: is_on_device = .false. !< Arrays mapped by enter_device.
+   logical                   :: is_on_device = .false. !< Arrays mapped by enter_device (copied by an assignment, #130).
+   integer(I8P)              :: device_key = 0_I8P  !< Its mapping in `fossil_device_map` (issue #130).
    real(R8P),    allocatable :: thin_pay(:)         !< Local size per segment-tree payload entry (issue #62).
    real(R8P),    allocatable :: thin_node(:)        !< Minimum local size per tree node.
    logical                   :: thin_built = .false. !< build_thin ran on the current curve.
@@ -600,6 +603,7 @@ contains
    character(*),        intent(in),  optional :: patch_names(:) !< Patch names.
    integer(I4P)                               :: axis, l       !< Resolved axis, counter.
 
+   call self%exit_device ! the mapped arrays are rebuilt (issue #130)
    call self%destroy
    if (present(status)) status = STATUS_OK
    axis = 3_I4P ; if (present(normal_axis)) axis = normal_axis
@@ -752,7 +756,7 @@ contains
       if (present(inside)) inside = .false.
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%box_classify_many_device: curve not on device -- call enter_device first.'
       return
@@ -1351,6 +1355,7 @@ contains
    integer(I4P)                                  :: i, a, b, c, d, l, nl !< Counters, neighbours.
 
    if (present(status)) status = STATUS_INVALID_INPUT
+   if (self%is_on_device .and. .not. self%get_is_on_device()) call self%exit_device ! a copy: the flags only
    if (self%curv_on_device) return
    if (allocated(self%curv_k)) deallocate(self%curv_k)
    self%curv_built = .false.
@@ -1396,6 +1401,7 @@ contains
    !< Forget the stored local sizes. The device copy, if any, is released by exit_device.
    type(curve_object), intent(inout) :: self !< Curve.
 
+   if (self%is_on_device .and. .not. self%get_is_on_device()) call self%exit_device ! a copy: the flags only
    if (self%thin_on_device) return
    if (allocated(self%thin_pay)) deallocate(self%thin_pay)
    if (allocated(self%thin_node)) deallocate(self%thin_node)
@@ -1445,7 +1451,7 @@ contains
 
    touched = .false.
    if (present(status)) status = STATUS_INVALID_INPUT
-   if (.not. (self%is_on_device .and. self%thin_on_device) .or. size(lo, 1) /= 2 .or. size(hi, 1) /= 2 .or. &
+   if (.not. (self%get_is_on_device() .and. self%thin_on_device) .or. size(lo, 1) /= 2 .or. size(hi, 1) /= 2 .or. &
        size(lo, 2) /= size(hi, 2) .or. size(touched) /= size(lo, 2)) then
       write(stderr, '(A)') 'fossil_curve_object%box_thin_many_device: build_thin, then enter_device, first'
       return
@@ -1816,7 +1822,7 @@ contains
    integer(I4P)              :: i, n, nmax !< Work.
 
    if (.not. curve_many_ok(self, axis, a, t0, t1, t, segments, entering, counts, overflow, status)) return
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%line_crossings_many_device: curve not on device -- call enter_device first.'
       return
@@ -1909,7 +1915,7 @@ contains
       distances = huge(1._R8P)
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%distance_many_device: curve not on device -- call enter_device first.'
       return
@@ -2116,7 +2122,7 @@ contains
 
    ok = .true.
    if (.not. (present(principal_curvatures) .or. present(principal_directions))) return
-   if (.not. self%curv_built .or. (device .and. .not. self%curv_on_device)) then
+   if (.not. self%curv_built .or. (device .and. .not. self%is_curvature_on_device())) then
       ok = .false.
       if (device) then
          write(stderr, '(A)') 'query_many_device(principal_curvatures=, principal_directions=): build_curvature, then '// &
@@ -2354,7 +2360,7 @@ contains
       distances = huge(1._R8P)
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%query_many_device: curve not on device -- call enter_device first.'
       return
@@ -2642,7 +2648,7 @@ contains
       if (any(vertices < 0_I4P .or. vertices > self%nv)) return
       vx = vertices
    endif
-   if (dev .and. .not. self%is_on_device) then
+   if (dev .and. .not. self%get_is_on_device()) then
       write(stderr, '(A)') 'fossil_curve_object%segments_visible: device path refused -- call enter_device first.'
       return
    endif
@@ -2971,7 +2977,7 @@ contains
       if (present(status)) status = STATUS_INVALID_INPUT
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%probe_many_device: curve not on device -- call enter_device first.'
       return
@@ -3047,7 +3053,7 @@ contains
       if (present(status)) status = STATUS_INVALID_INPUT
       return
    endif
-   if (.not. self%is_on_device) then
+   if (.not. self%get_is_on_device()) then
       if (present(status)) status = STATUS_INVALID_INPUT
       write(stderr, '(A)') 'fossil_curve_object%image_points_device: curve not on device -- call enter_device first.'
       return
@@ -3082,10 +3088,51 @@ contains
 
    subroutine enter_device(self)
    !< Map the query arrays (tree, payload, winding cache, topology, pseudo-normals) to the device.
-   !< Member arrays only, never `self` (#20). No-op if already mapped or the curve is empty.
-   class(curve_object), intent(inout) :: self !< Curve.
+   !< Member arrays only, never `self` (#20). No-op if already mapped or the curve is empty. A copy of a mapped curve, and a
+   !< mapped curve overwritten by an assignment, are mapped afresh, after the old mappings that overlap their arrays are
+   !< deleted (issue #130).
+   class(curve_object), intent(inout), target :: self   !< Curve.
+   type(device_ranges_t)                      :: ranges !< The arrays to map.
 
-   if (self%is_on_device .or. self%bvh%nodes_number == 0_I4P) return
+   if (self%bvh%nodes_number == 0_I4P) return
+   if (self%get_is_on_device()) return
+   call self%exit_device ! a copy of a mapped curve: the flags only
+   call ranges%add(c_loc(self%bvh%lo_u), size(self%bvh%lo_u), storage_size(self%bvh%lo_u))
+   call ranges%add(c_loc(self%bvh%lo_v), size(self%bvh%lo_v), storage_size(self%bvh%lo_v))
+   call ranges%add(c_loc(self%bvh%hi_u), size(self%bvh%hi_u), storage_size(self%bvh%hi_u))
+   call ranges%add(c_loc(self%bvh%hi_v), size(self%bvh%hi_v), storage_size(self%bvh%hi_v))
+   call ranges%add(c_loc(self%bvh%left), size(self%bvh%left), storage_size(self%bvh%left))
+   call ranges%add(c_loc(self%bvh%right), size(self%bvh%right), storage_size(self%bvh%right))
+   call ranges%add(c_loc(self%bvh%first), size(self%bvh%first), storage_size(self%bvh%first))
+   call ranges%add(c_loc(self%bvh%last), size(self%bvh%last), storage_size(self%bvh%last))
+   call ranges%add(c_loc(self%bvh%a_u), size(self%bvh%a_u), storage_size(self%bvh%a_u))
+   call ranges%add(c_loc(self%bvh%a_v), size(self%bvh%a_v), storage_size(self%bvh%a_v))
+   call ranges%add(c_loc(self%bvh%d_u), size(self%bvh%d_u), storage_size(self%bvh%d_u))
+   call ranges%add(c_loc(self%bvh%d_v), size(self%bvh%d_v), storage_size(self%bvh%d_v))
+   call ranges%add(c_loc(self%bvh%len2), size(self%bvh%len2), storage_size(self%bvh%len2))
+   call ranges%add(c_loc(self%bvh%seg_id), size(self%bvh%seg_id), storage_size(self%bvh%seg_id))
+   call ranges%add(c_loc(self%next), size(self%next), storage_size(self%next))
+   call ranges%add(c_loc(self%u), size(self%u), storage_size(self%u))
+   call ranges%add(c_loc(self%v), size(self%v), storage_size(self%v))
+   call ranges%add(c_loc(self%pn_u), size(self%pn_u), storage_size(self%pn_u))
+   call ranges%add(c_loc(self%pn_v), size(self%pn_v), storage_size(self%pn_v))
+   call ranges%add(c_loc(self%bvh%wn_cu), size(self%bvh%wn_cu), storage_size(self%bvh%wn_cu))
+   call ranges%add(c_loc(self%bvh%wn_cv), size(self%bvh%wn_cv), storage_size(self%bvh%wn_cv))
+   call ranges%add(c_loc(self%bvh%wn_du), size(self%bvh%wn_du), storage_size(self%bvh%wn_du))
+   call ranges%add(c_loc(self%bvh%wn_dv), size(self%bvh%wn_dv), storage_size(self%bvh%wn_dv))
+   call ranges%add(c_loc(self%bvh%wn_c), size(self%bvh%wn_c), storage_size(self%bvh%wn_c))
+   call ranges%add(c_loc(self%bvh%wn_diag2), size(self%bvh%wn_diag2), storage_size(self%bvh%wn_diag2))
+   call ranges%add(c_loc(self%seg_nu), size(self%seg_nu), storage_size(self%seg_nu))
+   call ranges%add(c_loc(self%seg_nv), size(self%seg_nv), storage_size(self%seg_nv))
+   call ranges%add(c_loc(self%vertex_body), size(self%vertex_body), storage_size(self%vertex_body))
+   if (self%thin_built) then
+      call ranges%add(c_loc(self%thin_pay), size(self%thin_pay), storage_size(self%thin_pay))
+      call ranges%add(c_loc(self%thin_node), size(self%thin_node), storage_size(self%thin_node))
+   endif
+   if (self%curv_built) then
+      call ranges%add(c_loc(self%curv_k), size(self%curv_k), storage_size(self%curv_k))
+   endif
+   call device_map_claim(ranges)
    !$acc enter data copyin(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
    !$acc&                  self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
    !$acc&                  self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, &
@@ -3099,27 +3146,31 @@ contains
       !$acc enter data copyin(self%curv_k)
       self%curv_on_device = .true.
    endif
+   call device_map_record(ranges, self%device_key)
    self%is_on_device = .true.
    endsubroutine enter_device
 
    subroutine exit_device(self)
-   !< Release the device arrays mapped by `enter_device`. No-op if not mapped.
+   !< Release the device arrays mapped by `enter_device`. No-op if not mapped; on a copy of a mapped curve it only clears
+   !< the flags (issue #130).
    class(curve_object), intent(inout) :: self !< Curve.
 
    if (.not. self%is_on_device) return
-   !$acc exit data delete(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
-   !$acc&                 self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
-   !$acc&                 self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, &
-   !$acc&                 self%bvh%wn_cu, self%bvh%wn_cv, self%bvh%wn_du, self%bvh%wn_dv, self%bvh%wn_c, self%bvh%wn_diag2, &
-   !$acc&                 self%seg_nu, self%seg_nv, self%vertex_body)
-   if (self%thin_on_device) then
-      !$acc exit data delete(self%thin_pay, self%thin_node)
-      self%thin_on_device = .false.
+   if (self%get_is_on_device()) then
+      !$acc exit data delete(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
+      !$acc&                 self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
+      !$acc&                 self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, &
+      !$acc&                 self%bvh%wn_cu, self%bvh%wn_cv, self%bvh%wn_du, self%bvh%wn_dv, self%bvh%wn_c, self%bvh%wn_diag2, &
+      !$acc&                 self%seg_nu, self%seg_nv, self%vertex_body)
+      if (self%thin_on_device) then
+         !$acc exit data delete(self%thin_pay, self%thin_node)
+      endif
+      if (self%curv_on_device) then
+         !$acc exit data delete(self%curv_k)
+      endif
+      call device_map_drop(self%device_key)
    endif
-   if (self%curv_on_device) then
-      !$acc exit data delete(self%curv_k)
-      self%curv_on_device = .false.
-   endif
+   self%thin_on_device = .false. ; self%curv_on_device = .false. ; self%device_key = 0_I8P
    self%is_on_device = .false.
    endsubroutine exit_device
 
@@ -3251,20 +3302,24 @@ contains
    built = self%curv_built
    endfunction is_curvature_built
 
-   pure function is_curvature_on_device(self) result(mapped)
-   !< True if `enter_device` mapped the vertex curvatures of `build_curvature` (#109 WP1 step 04).
+   function is_curvature_on_device(self) result(mapped)
+   !< Whether the vertex curvatures are mapped on the device.
    class(curve_object), intent(in) :: self   !< Curve.
    logical                         :: mapped !< Mapped.
 
    mapped = self%curv_on_device
+   if (mapped) mapped = self%get_is_on_device()
    endfunction is_curvature_on_device
 
-   pure function get_is_on_device(self) result(yes)
-   !< True if `enter_device` mapped the query arrays.
-   class(curve_object), intent(in) :: self !< Curve.
-   logical                         :: yes  !< Result.
+   function get_is_on_device(self) result(yes)
+   !< Whether `enter_device` mapped this curve and the mapping is current (issue #130). False for a copy of a mapped curve,
+   !< and for a mapped curve since overwritten by an assignment: `enter_device` maps these afresh.
+   class(curve_object), intent(in), target :: self !< Curve.
+   logical                                 :: yes  !< On the device.
 
-   yes = self%is_on_device
+   yes = .false.
+   if (.not. self%is_on_device .or. .not. allocated(self%u)) return
+   yes = device_map_holds(c_loc(self%u), self%device_key)
    endfunction get_is_on_device
 
    pure function get_loop_area(self, l) result(a)
@@ -3531,7 +3586,7 @@ contains
    if (self%nv == 0_I4P .or. other%nv == 0_I4P) return
    eval_other%curve => other
    if (present(device)) eval_other%device = device
-   if (eval_other%device .and. .not. other%is_on_device) return
+   if (eval_other%device .and. .not. other%get_is_on_device()) return
    ns = count(self%next(1:self%nv) /= 0_I4P)
    if (ns == 0_I4P) return
    allocate(v(2, self%nv), sg(2, ns), pv(self%nv), feet(2, self%nv), fs(self%nv))
@@ -3780,6 +3835,7 @@ contains
    integer(I4P)                               :: unit, ios, n, nl, cur, h, status_ !< Work.
    logical                                    :: exists      !< File exists.
 
+   call self%exit_device ! issue #130
    call self%destroy
    status_ = STATUS_OK
    inquire(file=file_name, exist=exists)
@@ -4305,8 +4361,8 @@ contains
    logical                              :: was_on_device !< Device copy to refresh.
 
    if (self%nv == 0_I4P) return
-   was_on_device = self%is_on_device
-   if (was_on_device) call self%exit_device
+   was_on_device = self%get_is_on_device()
+   call self%exit_device                          ! on a copy of a mapped curve: the flags only
    do i = 1_I4P, self%nv
       w = to_world(pose, [self%u(i), self%v(i)]) ; self%u(i) = w(1) ; self%v(i) = w(2)
    enddo
@@ -4333,8 +4389,8 @@ contains
    if (self%nv == 0_I4P) return
    if (size(u) /= self%nv .or. size(v) /= self%nv) return
    if (.not. (all(ieee_is_finite(u)) .and. all(ieee_is_finite(v)))) return
-   was_on_device = self%is_on_device
-   if (was_on_device) call self%exit_device
+   was_on_device = self%get_is_on_device()
+   call self%exit_device                          ! on a copy of a mapped curve: the flags only
    curvature = self%curv_built
    call curve_drop_thin(self)
    self%u(1:self%nv) = u ; self%v(1:self%nv) = v

@@ -13,4 +13,4 @@ integer(I4P)                  :: i, j, k, p, s, status
 call surface%load_from_file(file_name='dragon-placed.stl', guess_format=.true.)  ! SAH BVH: the device tree
 call surface%enter_device                                   ! copy the flat BVH arrays to the device, once
 call surface%enter_device                                   ! a second call is a no-op
-print '(A,L1)', 'on the device: ', surface%is_on_device
+print '(A,L1)', 'on the device: ', surface%get_is_on_device()

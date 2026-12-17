@@ -211,7 +211,7 @@ contains
    endif
    wc = surface%is_curvature_built()
    if (st == STATUS_OK .and. dev .and. surface%get_facets_number() > 0_I4P) then
-      if (.not. surface%is_on_device) then
+      if (.not. surface%get_is_on_device()) then
          write(stderr, '(A)') 'fossil fd_closure_3d: device path refused -- call surface%enter_device first'
          st = STATUS_INVALID_INPUT
       elseif (wc .and. .not. surface%is_curvature_on_device()) then
@@ -228,7 +228,7 @@ contains
       tree = surface%aabb%get_tree_kind() == AABB_TREE_SAH_BVH .and. allocated(surface%aabb%node) .and. &
              allocated(surface%aabb%payload) .and. allocated(surface%tri_vertices)
       if (.not. tree) then ! an octree: a moved copy (move rebuilds it)
-         sm = surface ; sm%is_on_device = .false. ; call sm%move(pose) ; geo => sm
+         sm = surface ; call sm%move(pose) ; geo => sm
       endif
    endif
    if (dev .and. surface%get_facets_number() > 0_I4P) then
@@ -392,7 +392,7 @@ contains
                  allocated(surfaces(b)%aabb%payload) .and. allocated(surfaces(b)%tri_vertices))) then
          write(stderr, '(A,I0,A)') 'fossil fd_closure_3d_bodies: refused -- surface ', b, ' has no SAH BVH'
          st = STATUS_INVALID_INPUT
-      elseif (dev .and. .not. surfaces(b)%is_on_device) then
+      elseif (dev .and. .not. surfaces(b)%get_is_on_device()) then
          write(stderr, '(A,I0,A)') 'fossil fd_closure_3d_bodies: device path refused -- call surface%enter_device '// &
                                    'first (surface ', b, ')'
          st = STATUS_INVALID_INPUT

@@ -276,7 +276,7 @@ The device path runs the single-body pipeline once per body into a work set, cop
 body the clearance query (the sample points in that body's frame) and the visibility test: copies, comparisons and the
 shared query kernels, so host and device agree bit for bit (bench lines `load samples bodies device vs serial
 mismatches`). Map the array's elements themselves (`call bodies(b)%enter_device`): a copy of a mapped surface is not
-mapped.
+mapped ([assignments](/guide/advanced/device-distance#known-limitations)).
 
 **Validation.** The validation program `fossil_val_bodies` (about 4 s at -O2, 0.1 GB; its closure part is on the
 [closure page](/guide/advanced/fd-closure#several-bodies)) checks the samples of several bodies and the loads of each

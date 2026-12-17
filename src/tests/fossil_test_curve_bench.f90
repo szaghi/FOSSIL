@@ -199,6 +199,7 @@ contains
       call posed(cur, p, ALGO(a), NAME(a))
       if (a == 1) call probe(cur, p(:, 1::3), maxval(hi - lo) / real(max(n, 1), R8P)) ! every third point: the test budget
       if (a == 1) call segvis(cur, p(:, 1::30)) ! every 30th point: the long segments cost the test budget
+      if (a == 1) call copies(cur, p(:, 1::100))
       if (a == 1) call curvature(cur, p)
       if (a == 1) call closure(cur, lo, hi)
       if (a == 1) call closure_bodies(cur, lo, hi)
@@ -291,6 +292,56 @@ contains
          nb(2), ')'
    ok = ok .and. bad == 0
    endsubroutine segvis
+
+   subroutine copies(cur, p)
+   !< Copies and assignments of a mapped curve (issue #130): a copy, a mapped curve overwritten by a smaller one and back,
+   !< restored after a `move`, overwritten by its moved copy; after each `enter_device` the device distances against the
+   !< host's, bitwise.
+   type(curve_object), intent(in) :: cur     !< Curve (on device).
+   real(R8P),          intent(in) :: p(:,:)  !< Points [2, n].
+   type(curve_object)             :: a, b, t !< Mapped curve, copy, a triangle.
+   type(rigid_pose_2d_t)          :: q       !< Motion.
+   integer(I4P)                   :: bad     !< Mismatches.
+
+   q = pose_2d(0.7_R8P, [0.1_R8P, -0.2_R8P])
+   call t%adopt_loops(u=[0._R8P, 1._R8P, 0._R8P], v=[0._R8P, 0._R8P, 1._R8P], loop_sizes=[3_I4P])
+   a = cur
+   bad = merge(1_I4P, 0_I4P, a%get_is_on_device() .or. .not. cur%get_is_on_device())
+   call a%enter_device ; bad = bad + compare(a, p)
+   b = a
+   call b%exit_device ; bad = bad + compare(a, p)
+   a = t
+   call a%enter_device ; bad = bad + compare(a, p)
+   a = cur
+   call a%enter_device ; bad = bad + compare(a, p)
+   b = a
+   call a%move(q) ; bad = bad + compare(a, p)
+   a = b
+   call a%enter_device ; bad = bad + compare(a, p)
+   b = a
+   call b%move(q)
+   a = b
+   call a%enter_device ; bad = bad + compare(a, p)
+   call a%exit_device
+   if (.not. cur%get_is_on_device()) bad = bad + 1
+   print '(A,I0)', '   copies device vs serial mismatches: ', bad
+   ok = ok .and. bad == 0
+   endsubroutine copies
+
+   function compare(s, p) result(bad)
+   !< Device against host distances of a mapped curve.
+   type(curve_object), intent(inout) :: s            !< Curve.
+   real(R8P),          intent(in)    :: p(:,:)       !< Points [2, n].
+   integer(I4P)                      :: bad          !< Mismatches.
+   real(R8P), allocatable            :: dh(:), dd(:) !< Host, device.
+   integer(I4P)                      :: st           !< Status.
+
+   allocate(dh(size(p, 2)), dd(size(p, 2)))
+   dd = -1.e9_R8P
+   call s%distance_many(points=p, distances=dh)
+   call s%distance_many_device(points=p, distances=dd, status=st)
+   bad = count(dh /= dd, kind=I4P) + abs(st)
+   endfunction compare
 
    subroutine curvature(cur, p)
    !< query_many_device vs query_many (WP1 step 03): principal_curvatures and principal_directions (the tangent) at the
