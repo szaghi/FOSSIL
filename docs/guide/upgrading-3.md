@@ -41,6 +41,21 @@ What to check in your code:
 
 ## Later 3.x releases
 
+**3.5.1: a copy of an object mapped on the GPU is not mapped, and an overwritten one is mapped afresh**
+([#130](https://github.com/szaghi/FOSSIL/issues/130)).
+Results on the CPU do not change.
+
+- **Redo GPU results** of a program that overwrites a surface, curve, block or resident result (cut cells, links, wall
+  terms, closure tables, load samples) while it is mapped, then maps it again: up to 3.5.0 the device could go on using
+  the old arrays, with no message.
+- **A copy is not mapped.** After `b = a`, with `a` a mapped surface or curve, call `b%enter_device` before the device
+  queries of `b`; they used to abort, now they are refused. Ask `get_is_on_device()`, not the component `is_on_device`,
+  which an assignment copies.
+- **Still needed:** `exit_device` before overwriting or destroying a mapped object, or `enter_device` right after. See
+  [Known limitations](./advanced/device-distance#known-limitations).
+- **Three functions are no longer `pure`:** `curve%get_is_on_device`, `curve%is_curvature_on_device` and
+  `surface%is_curvature_on_device`. A `pure` procedure that calls one of them no longer compiles, on the CPU either.
+
 **3.5.0: `isotropic_remesh` without `preserve_features` gives different meshes.** The calls and the argument defaults are
 the same; with `preserve_features=.true.` the remesh is bit for bit that of 3.4.0.
 
