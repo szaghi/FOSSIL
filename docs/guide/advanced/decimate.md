@@ -82,6 +82,20 @@ the volume moves by 2e-14 down to 806 facets, by -1.1 % at 100:
 
 ![an animation of the rounded box decimated to 6460, 3230, 1614, 806, 402, 200 and 100 facets, each frame with the volume change: the flat faces empty first into a few large triangles, the cylindrical edges thin into long strips, the corners coarsen last](../../examples/images/anim-ref-decimate-target.svg){.fossil-figure}
 
+**How long it takes.** A collapse costs the number of facets and edges around its two vertices and one heap update, so
+the time grows almost in proportion to the mesh. Up to v3.5.1 each collapse scanned every facet, and a vertex whose
+incidence list outgrew its slot rebuilt the lists of all vertices
+([#131](https://github.com/szaghi/FOSSIL/issues/131)): the time grew with the square of the mesh. The meshes are the same
+bit for bit. To a quarter of the facets, gfortran 16.2 `-O2`, one thread:
+
+| Mesh | Facets | Up to v3.5.1 [s] | Now [s] |
+|---|---|---|---|
+| `dragon.stl` | 6 588 | 0.18 | 0.015 |
+| `cube-05.stl` | 12 288 | 0.46 | 0.024 |
+| `dragon-fine.stl` | 24 318 | 1.7 | 0.055 |
+| `bunny.stl` | 69 451 | 16.5 | 0.21 |
+| `cube-07.stl` | 196 608 | 191 | 0.59 |
+
 ## API
 
 ```fortran
@@ -237,9 +251,11 @@ from the input, the midpoint of a new edge 1.15), and is now 0.83 to 0.87
 3e-3 of its diagonal: 1.109 to 1.135 `max_error` before, 0.525 to 0.575
 now (10 905 facets, 1 refusal). On the bracket, the wing and the
 marching-cubes spheres the plane cost was already conservative and no
-collapse is refused: their counts and distances are the ones before. The cost of the certificate is +15 to
-+60 % of a decimation of the dragon (0.09 to 0.22 s) and +6 % on the
-bunny; without `max_error` none of it runs.
+collapse is refused: their counts and distances are the ones before. The certificate is
+most of the time of a decimation with `max_error`: `bunny.stl` at 3e-3 of
+its diagonal takes 1.9 s, against 0.18 s for the same number of facets
+without it, `dragon-fine.stl` 0.76 s against 0.05 s, `dragon.stl` 0.06 s
+against 0.03 s; without `max_error` none of it runs.
 
 **The other side is yours to check.** `max_error` certifies how far the
 result strays from the input, h(result, input). How far the input strays

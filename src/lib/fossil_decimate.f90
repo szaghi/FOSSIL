@@ -393,22 +393,21 @@ contains
    subroutine build_v2f(f_v, nv, v2f_head, v2f_count, v2f_cap, v2f_val)
    !< Build the per-vertex facet-incidence list as a flat packed array.
    !< Initial allocation gives each vertex 6 slots (typical valence on a
-   !< regular triangulation is 6); per-vertex grow doubles capacity on demand
-   !< via `v2f_grow_for_vertex`.
+   !< regular triangulation is 6); `v2x_append` doubles a full one.
    integer(I4P),               intent(in)  :: f_v(:, :)
    integer(I4P),               intent(in)  :: nv
    integer(I4P), allocatable,  intent(out) :: v2f_head(:), v2f_count(:), v2f_cap(:), v2f_val(:)
    integer(I4P)                            :: f, k, v, total_cap
    integer(I4P), parameter                 :: INIT_CAP = 6_I4P
 
-   allocate(v2f_head(nv), v2f_count(nv), v2f_cap(nv))
+   allocate(v2f_head(nv + 1), v2f_count(nv), v2f_cap(nv))
    v2f_count = 0_I4P
    v2f_cap   = INIT_CAP
    total_cap = nv * INIT_CAP
    allocate(v2f_val(total_cap), source=0_I4P)
    ! Lay out heads.
    v2f_head(1) = 1_I4P
-   do v = 2, nv
+   do v = 2, nv + 1 ! the last one: the first free position (v2x_append)
       v2f_head(v) = v2f_head(v - 1) + INIT_CAP
    enddo
    ! Populate.
@@ -422,40 +421,34 @@ contains
    endsubroutine build_v2f
 
    subroutine v2x_append(head, count, cap, val, vertex, item)
-   !< Append `item` to vertex `vertex`'s incidence list. Grows the per-vertex
-   !< slice by re-laying-out the global flat array if the local capacity is
-   !< exhausted (rare; only when a vertex's valence exceeds the initial cap).
-   integer(I4P), allocatable, intent(inout) :: head(:)
-   integer(I4P),              intent(inout) :: count(:)
-   integer(I4P),              intent(inout) :: cap(:)
-   integer(I4P), allocatable, intent(inout) :: val(:)
-   integer(I4P),              intent(in)    :: vertex, item
-   integer(I4P), allocatable                :: new_val(:)
-   integer(I4P)                             :: nv, v, new_cap, write_pos
+   !< Append `item` to the incidence list of vertex `vertex`. A list that fills its slot moves to a slot of twice the size
+   !< at the end of the flat array, its order kept; the other lists stay in place (re-laying out the whole array at every
+   !< growth cost O(vertices) each: 93 % of the decimation of a 70 000-facet mesh, issue #124). The last element of `head`
+   !< (one more than the vertices) is the first free position of `val`, which doubles when full: the appends of a run cost
+   !< O(1) each on average, and the slots left behind hold less than the slots in use.
+   integer(I4P), allocatable, intent(inout) :: head(:)      !< First position of each list; last element: first free one.
+   integer(I4P),              intent(inout) :: count(:)     !< Items of each list.
+   integer(I4P),              intent(inout) :: cap(:)       !< Slot size of each list.
+   integer(I4P), allocatable, intent(inout) :: val(:)       !< The lists.
+   integer(I4P),              intent(in)    :: vertex, item !< Vertex, item to append.
+   integer(I4P), allocatable                :: new_val(:)   !< Larger flat array.
+   integer(I4P)                             :: free, n      !< First free position, items of the list.
 
-   if (count(vertex) < cap(vertex)) then
-      val(head(vertex) + count(vertex)) = item
-      count(vertex) = count(vertex) + 1
-      return
-   endif
-   ! Need to grow: double THIS vertex's slice and re-layout the entire
-   ! flat array. Cheaper would be to keep per-vertex linked lists, but
-   ! this only fires for high-valence vertices which are rare.
-   nv = size(head)
-   new_cap = 2 * cap(vertex)
-   allocate(new_val(sum(cap) - cap(vertex) + new_cap), source=0_I4P)
-   write_pos = 1_I4P
-   do v = 1, nv
-      if (count(v) > 0) new_val(write_pos:write_pos + count(v) - 1) = val(head(v):head(v) + count(v) - 1)
-      head(v) = write_pos
-      if (v == vertex) then
-         cap(v) = new_cap
+   n = count(vertex)
+   if (n >= cap(vertex)) then
+      free = head(size(head))
+      cap(vertex) = 2_I4P * cap(vertex)
+      if (free + cap(vertex) - 1_I4P > size(val)) then
+         allocate(new_val(max(2_I4P * size(val, kind=I4P), free + cap(vertex) - 1_I4P)), source=0_I4P)
+         new_val(1:free - 1) = val(1:free - 1)
+         call move_alloc(from=new_val, to=val)
       endif
-      write_pos = write_pos + cap(v)
-   enddo
-   call move_alloc(from=new_val, to=val)
-   val(head(vertex) + count(vertex)) = item
-   count(vertex) = count(vertex) + 1
+      if (n > 0_I4P) val(free:free + n - 1) = val(head(vertex):head(vertex) + n - 1)
+      head(vertex) = free
+      head(size(head)) = free + cap(vertex)
+   endif
+   val(head(vertex) + n) = item
+   count(vertex) = n + 1_I4P
    endsubroutine v2x_append
 
    subroutine build_quadrics(facet, f_v, vcoord, Q)
@@ -595,12 +588,12 @@ contains
    integer(I4P)                           :: e, v
    integer(I4P), parameter                :: INIT_CAP = 6_I4P
 
-   allocate(v2e_head(nv), v2e_count(nv), v2e_cap(nv))
+   allocate(v2e_head(nv + 1), v2e_count(nv), v2e_cap(nv))
    v2e_count = 0_I4P
    v2e_cap   = INIT_CAP
    allocate(v2e_val(nv * INIT_CAP), source=0_I4P)
    v2e_head(1) = 1_I4P
-   do v = 2, nv
+   do v = 2, nv + 1 ! the last one: the first free position (v2x_append)
       v2e_head(v) = v2e_head(v - 1) + INIT_CAP
    enddo
    do e = 1, ne
@@ -915,7 +908,7 @@ contains
    ! Identify the (up to 2) facets shared between va and vb — those are the
    ! ones the collapse deletes. The remaining facets in facets_b need their
    ! vb slot rewritten to va.
-   call find_shared_facets(va=va, vb=vb, f_v=f_v, facet_alive=facet_alive, &
+   call find_shared_facets(va=va, vb=vb, facets_b=facets_b, f_v=f_v, facet_alive=facet_alive, &
                            shared_facets=shared_facets, n_shared=n_shared)
 
    ! --- Safety check 0: the link condition (issue #81): the collapse keeps the surface a 2-manifold (with boundary). ---
@@ -1055,30 +1048,31 @@ contains
    if (count(vertex) > 0) out = val(head(vertex):head(vertex) + count(vertex) - 1)
    endsubroutine gather_incidence
 
-   subroutine find_shared_facets(va, vb, f_v, facet_alive, shared_facets, n_shared)
-   !< Find the (≤ 2) live facets that contain both va and vb.
-   integer(I4P), intent(in)  :: va, vb
-   integer(I4P), intent(in)  :: f_v(:, :)
-   logical,      intent(in)  :: facet_alive(:)
-   integer(I4P), intent(out) :: shared_facets(2)
-   integer(I4P), intent(out) :: n_shared
-   integer(I4P)              :: f, has_a, has_b, j
+   subroutine find_shared_facets(va, vb, facets_b, f_v, facet_alive, shared_facets, n_shared)
+   !< Find the (≤ 2) live facets that contain both va and vb, in increasing facet index, among the facets of vb: its
+   !< incidence list holds every live facet with vb (a collapse appends each facet it rewrites to the list of the vertex
+   !< kept), so the cost is the valence of vb, not the facets of the surface (issue #124). `n_shared` is 3 for three or
+   !< more (non-manifold, `link_condition_holds` refuses it; `shared_facets` is then any two of them).
+   integer(I4P), intent(in)  :: va, vb           !< Vertices of the edge.
+   integer(I4P), intent(in)  :: facets_b(:)      !< Incidence list of vb (dead facets included).
+   integer(I4P), intent(in)  :: f_v(:, :)        !< Vertices of each facet.
+   logical,      intent(in)  :: facet_alive(:)   !< Live facets.
+   integer(I4P), intent(out) :: shared_facets(2) !< The shared facets.
+   integer(I4P), intent(out) :: n_shared         !< Their number.
+   integer(I4P)              :: i, f             !< Counter, facet.
 
    n_shared = 0_I4P
    shared_facets = 0_I4P
-   do f = 1, size(f_v, dim=2)
+   do i = 1, size(facets_b)
+      f = facets_b(i)
       if (.not. facet_alive(f)) cycle
-      has_a = 0_I4P ; has_b = 0_I4P
-      do j = 1, 3
-         if (f_v(j, f) == va) has_a = 1_I4P
-         if (f_v(j, f) == vb) has_b = 1_I4P
-      enddo
-      if (has_a == 1_I4P .and. has_b == 1_I4P) then
-         n_shared = n_shared + 1
-         if (n_shared > 2_I4P) return  ! non-manifold; caller handles
-         shared_facets(n_shared) = f
-      endif
+      if (all(f_v(:, f) /= va) .or. all(f_v(:, f) /= vb)) cycle
+      if (any(shared_facets == f)) cycle ! listed twice: a facet with vb at two corners
+      n_shared = n_shared + 1
+      if (n_shared > 2_I4P) return ! non-manifold; caller handles
+      shared_facets(n_shared) = f
    enddo
+   if (n_shared == 2_I4P .and. shared_facets(1) > shared_facets(2)) shared_facets = shared_facets([2, 1])
    endsubroutine find_shared_facets
 
    function check_normal_flip(va, vb, target, facets_b, n_b, shared_facets, n_shared, &
