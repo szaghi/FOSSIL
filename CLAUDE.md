@@ -104,6 +104,12 @@ that exercises the distance kernel chain — not the full suite. Host-only tests
 tripped nvfortran 26.1 parser quirks unrelated to the device port (e.g. parser
 rejects `(expr) .cross. (expr)` in one strict-normal test).
 
+The GPU gate is this bench at 32³ on `cube-01`, `bunny` and `dragon-fine`. Run the first in full and the others with
+`FOSSIL_BENCH_FIXED=0` (issue #131): the cut, links, walls, swept and map sections also compare and time fixed bodies
+(sphere, cone, cube-02), the same for every bench body: 99 % of the 25-35 min of cube-01 on an RTX 4070 (bunny and
+dragon-fine then take 2-3 min each). A partial run says so
+at its start and on the lines concerned; only a full run checks the piece map.
+
 The `tests-nvidia-curve` mode is its 2-D twin (issue #36): it builds
 `fossil_test_curve_bench` only (segment BVH closest point, 2-D fast winding number on
 the device). Same clean-build rule (shared `exe/`), pass criterion

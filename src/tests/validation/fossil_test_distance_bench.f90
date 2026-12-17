@@ -58,6 +58,10 @@
 !<      are host twins, so the tables would time the CPU twice (gfortran -O2, dragon-fine 40^3: 1375 s with them,
 !<      384 s without); the environment variable FOSSIL_BENCH_TIMING=1 prints them anyway, FOSSIL_BENCH_TIMING=0
 !<      skips them. Every mismatch check runs either way.
+!<      The sections of the cut cells, link inputs, links, wall terms, swept cells and piece map also compare and time
+!<      fixed bodies (marching-cubes sphere, cone, cube-02), whatever the bench body: most of a GPU run (issue #131).
+!<      FOSSIL_BENCH_FIXED=0 skips that part, for the second and later bodies of a GPU gate; the first one runs in full.
+!<      Such a run says so at its start and on the lines concerned.
 !<   7. FOSSIL_CLOSURE_TIMING=N1[,N2...] (#109 WP1 step 06): only the closure-table timing, on N^3 lines for each N
 !<      (unposed and posed, the tables compared by bits), then `closure device vs serial mismatches` and the verdict.
 !<
@@ -131,9 +135,11 @@ integer(I4P)                  :: i, j, k, q
 integer(I4P)                  :: argc, n_sample, s, stride
 integer(I4P)                  :: n_threads
 character(len=512)            :: stl_path, arg2
-character(len=64)             :: env_value                 !< FOSSIL_BENCH_TIMING, FOSSIL_CLOSURE_TIMING.
+character(len=64)             :: env_value                 !< FOSSIL_BENCH_TIMING, _FIXED, FOSSIL_CLOSURE_TIMING.
 integer                       :: env_status                !< Its status (0: set).
 logical                       :: timing                    !< Print the timing tables of the 3-D device kernels.
+logical                       :: fixed                     !< Run the parts on fixed bodies too (FOSSIL_BENCH_FIXED).
+character(len=48)             :: fixed_note                !< Note on the lines of the sections that have such a part.
 logical                       :: correctness_ok, batch_ok, device_ok, fwn_ok, refuse_ok, holed_ok, field_ok
 logical                       :: rich_ok                   !< Rich queries: device equals CPU (issue #37).
 real(R8P)                     :: rich_err                  !< Rich queries: max |device - CPU| over distance, closest point, normal.
@@ -215,6 +221,15 @@ timing = .false.
 call get_environment_variable('FOSSIL_BENCH_TIMING', env_value, status=env_status)
 if (env_status == 0) timing = trim(env_value) == '1'
 print '(A,L1)', 'timing tables of the 3-D device kernels (OpenACC builds; FOSSIL_BENCH_TIMING=0/1 overrides): ', timing
+fixed = .true.
+call get_environment_variable('FOSSIL_BENCH_FIXED', env_value, status=env_status)
+if (env_status == 0) fixed = trim(env_value) /= '0'
+fixed_note = ''
+if (.not. fixed) then
+   fixed_note = '  (bench body only, FOSSIL_BENCH_FIXED=0)'
+   print '(A)', 'PARTIAL RUN, FOSSIL_BENCH_FIXED=0: the sphere, cone and cube-02 of the cut, links, walls, swept and map '// &
+                'sections are skipped'
+endif
 
 ! ---- load --------------------------------------------------------------------
 call surface%load_from_file(file_name=trim(stl_path), guess_format=.true.)
@@ -543,13 +558,17 @@ print '(A,I0)',      '   donor candidates device vs serial mismatches: ', donor_
 print '(A,I0)',      '   cut cells 3-D sections device vs serial mismatches: ', sections_mismatch
 print '(A,I0)',      '   orient3d device vs serial mismatches: ', orient3d_mismatch
 print '(A,I0)',      '   cut cells 3-D nodes device vs serial mismatches: ', nodes_mismatch
-print '(A,I0)',      '   cut cells 3-D device vs serial mismatches: ', cells_mismatch
-print '(A,I0)',      '   cut cells 3-D link inputs device vs serial mismatches: ', link_inputs_mismatch
-print '(A,I0)',      '   cut links 3-D device vs serial mismatches: ', links_mismatch
-print '(A,I0)',      '   cut walls 3-D device vs serial mismatches: ', walls_mismatch
+print '(A,I0,A)',    '   cut cells 3-D device vs serial mismatches: ', cells_mismatch, trim(fixed_note)
+print '(A,I0,A)',    '   cut cells 3-D link inputs device vs serial mismatches: ', link_inputs_mismatch, trim(fixed_note)
+print '(A,I0,A)',    '   cut links 3-D device vs serial mismatches: ', links_mismatch, trim(fixed_note)
+print '(A,I0,A)',    '   cut walls 3-D device vs serial mismatches: ', walls_mismatch, trim(fixed_note)
 print '(A,I0)',      '   cut bodies device vs serial mismatches: ', cbodies_mismatch
-print '(A,I0)',      '   swept cells 3-D device vs serial mismatches: ', swept_mismatch
-print '(A,I0)',      '   piece map 3-D device vs serial mismatches: ', map_mismatch
+print '(A,I0,A)',    '   swept cells 3-D device vs serial mismatches: ', swept_mismatch, trim(fixed_note)
+if (fixed) then
+   print '(A,I0)',   '   piece map 3-D device vs serial mismatches: ', map_mismatch
+else
+   print '(A)',      '   piece map 3-D device vs serial mismatches: not run (FOSSIL_BENCH_FIXED=0)'
+endif
 print '(A)',         ''
 print '(A,I0,A,ES10.3)', 'correctness (BVH vs brute force, ', s, ' samples): max |d_tree - d_brute| = ', max_abs_err
 print '(A)',         ''
@@ -1652,7 +1671,7 @@ contains
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
    call sb(3)%load_from_file(file_name='src/tests/cube-02.stl', guess_format=.true.)
-   do b = 1, 3
+   do b = 1, merge(3_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -1664,7 +1683,7 @@ contains
                 'device resident, device alpha-only resident, speed-ups of the best'
    call section_grid(grid_n, gx, gy, gz)
    call cells_timing('bench body', surface, grid_n, gx, gy, gz)
-   do b = 1, 3
+   do b = 1, merge(3_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -1764,7 +1783,7 @@ contains
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
    call sb(3)%load_from_file(file_name='src/tests/cube-02.stl', guess_format=.true.)
-   do b = 1, 3
+   do b = 1, merge(3_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -1776,7 +1795,7 @@ contains
                 'device resident cut, device resident cut + inputs, extra of the inputs (CPU, device; best)'
    call section_grid(grid_n, gx, gy, gz)
    call link_inputs_timing('bench body', surface, grid_n, gx, gy, gz)
-   do b = 1, 3
+   do b = 1, merge(3_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -1878,7 +1897,7 @@ contains
    if (grid_n < 32_I4P) return
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
-   do b = 1, 2
+   do b = 1, merge(2_I4P, 0_I4P, fixed)
       call box_grid(sb(b), 64_I4P, gx, gy, gz)
       mismatch = mismatch + links_compare(NAMES(b), sb(b), gx, gy, gz)
    enddo
@@ -1888,7 +1907,7 @@ contains
                 'speed-up of cut + links (copied back, resident; best)'
    call section_grid(grid_n, gx, gy, gz)
    call links_timing('bench body', surface, grid_n, gx, gy, gz)
-   do b = 1, 2
+   do b = 1, merge(2_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -1945,7 +1964,7 @@ contains
    if (grid_n < 32_I4P) return
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
-   do b = 1, 2
+   do b = 1, merge(2_I4P, 0_I4P, fixed)
       call box_grid(sb(b), 64_I4P, gx, gy, gz)
       mismatch = mismatch + walls_compare(NAMES(b), sb(b), gx, gy, gz)
    enddo
@@ -1955,7 +1974,7 @@ contains
                 'speed-up of cut + walls (copied back, resident; best)'
    call section_grid(grid_n, gx, gy, gz)
    call walls_timing('bench body', surface, grid_n, gx, gy, gz)
-   do b = 1, 2
+   do b = 1, merge(2_I4P, 0_I4P, fixed)
       do g = 1, 2
          m = 64_I4P * g
          call box_grid(sb(b), m, gx, gy, gz)
@@ -2177,7 +2196,7 @@ contains
    else
       print '(A)', 'swept cells 3-D: the exact paths of the bench body skipped (more than 30000 facets)'
    endif
-   if (grid_n < 32_I4P) return
+   if (grid_n < 32_I4P .or. .not. fixed) return
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
    do b = 1, 2
@@ -2310,6 +2329,7 @@ contains
    integer(I4P)              :: b, k, m                !< Work.
 
    mismatch = 0
+   if (.not. fixed) return
    m = merge(32_I4P, 8_I4P, grid_n >= 32_I4P)
    call mc_body(BODY_SPHERE, 24_I4P, sb(1))
    call bench_bodies(bb) ; call to_surface_bench(bb(7), sb(2))
