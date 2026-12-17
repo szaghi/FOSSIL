@@ -59,6 +59,8 @@ module fossil_surface_loads
 !< `per_body` by the `body` field: the facet_body of a single-body set, the surface of a bodies set (the per-shell
 !< totals of one surface: a single-body set of it). Both paths bit for bit (the merge kernels are copies and
 !< comparisons; the device runs one launch set per body, then the merges in body order).
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_aabb_node_object,   only : aabb_node_object
 use fossil_aabb_tree_object,   only : facet_distance_payload, AABB_TREE_SAH_BVH
 use fossil_curve_object,       only : curve_object
@@ -68,9 +70,9 @@ use fossil_fd_closure,         only : fd_cell_index_oac, to_world_3d_oac, rotate
 use fossil_rigid_pose,         only : rigid_pose_t, rigid_pose_2d_t
 use fossil_segment_visibility, only : bvh_segment_blocked_oac
 use fossil_surface_stl_object, only : surface_stl_object, STATUS_OK, STATUS_INVALID_INPUT
-use iso_c_binding,             only : c_intptr_t, c_loc
+use iso_c_binding,             only : c_loc
 use iso_fortran_env,           only : stderr => error_unit, int64
-use penf,                      only : I4P, R8P
+use penf,                      only : I4P, I8P, R8P
 use vecfor,                    only : vector_R8P
 
 implicit none
@@ -119,7 +121,7 @@ type :: load_samples_t
    integer(I4P), allocatable :: second_body(:)        !< That nearest other surface [n] (0: none).
    real(R8P),    allocatable :: second_foot(:,:)      !< Its closest point to the sample point [dims, n].
    logical                   :: on_device = .false.   !< The arrays are mapped on the device (resident).
-   integer(c_intptr_t)       :: device_key = 0        !< Host address of points when mapped (a copy has another one).
+   integer(I8P)              :: device_key = 0        !< Its mapping in `fossil_device_map` (issue #130).
    contains
       procedure, pass(self) :: enter_device !< Map the samples to the device (copyin).
       procedure, pass(self) :: update_host  !< Copy the mapped samples back to the host.
@@ -401,7 +403,7 @@ contains
    type(load_samples_t), intent(inout) :: samples !< Samples.
    type(load_samples_t)                :: fresh   !< Default.
 
-   if (samples%on_device) call samples%exit_device
+   call samples%exit_device
    samples = fresh
    endsubroutine load_samples_reset
 
@@ -555,13 +557,16 @@ contains
    subroutine enter_device(self)
    !< Map host samples to the device (copyin). Member arrays only, never `self` (#20). No-op if already mapped or if there
    !< is no sample; a copy of resident samples is mapped as new samples.
-   class(load_samples_t), intent(inout) :: self !< Samples.
+   class(load_samples_t), intent(inout), target :: self !< Samples.
+   type(device_ranges_t) :: ranges !< The arrays to map.
    logical :: ga, gb, gc, gd                    !< Non-empty groups.
 
    if (is_mapped(self)) return
    self%on_device = .false. ; self%device_key = 0
    if (self%n < 1_I4P .or. .not. allocated(self%points)) return
    call groups(self, ga, gb, gc, gd)
+   call samples_ranges(self, ranges)
+   call device_map_claim(ranges, c_loc(self%device_key)) ! old mappings of this memory (issue #130)
    !$acc enter data copyin(self%points, self%weight, self%normal, self%element, self%patch, self%body) if(ga)
    !$acc enter data copyin(self%lengths, self%probe, self%visible) if(gb)
    !$acc enter data copyin(self%probe_cell) if(gc)
@@ -592,17 +597,18 @@ contains
    subroutine exit_device(self)
    !< Release the device copies; the host arrays are kept as they are (call `update_host` first to keep the device
    !< values). No-op if not mapped; a copy of resident samples only drops the flag.
-   class(load_samples_t), intent(inout) :: self !< Samples.
+   class(load_samples_t), intent(inout), target :: self !< Samples.
    logical :: ga, gb, gc, gd                    !< Non-empty groups.
 
-   if (.not. self%on_device) return
    if (is_mapped(self)) then
       call groups(self, ga, gb, gc, gd)
       !$acc exit data delete(self%points, self%weight, self%normal, self%element, self%patch, self%body) if(ga)
       !$acc exit data delete(self%lengths, self%probe, self%visible) if(gb)
       !$acc exit data delete(self%probe_cell) if(gc)
       !$acc exit data delete(self%sub_body, self%clearance, self%second_body, self%second_foot) if(gd)
+      call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%on_device = .false. ; self%device_key = 0
    endsubroutine exit_device
 
@@ -1377,30 +1383,45 @@ contains
    gd = ga .and. c%with_bodies
    endsubroutine groups
 
-   function host_key(c) result(key)
-   !< Host address of points (the key of mapped samples; 0 if points is not allocated or empty).
-   type(load_samples_t), intent(in), target :: c   !< Samples.
-   integer(c_intptr_t)                      :: key !< Address.
+   subroutine samples_ranges(self, ranges)
+   !< The arrays `enter_device` maps (every array of the data directives that is allocated; issue #130).
+   type(load_samples_t), intent(in), target :: self   !< Object.
+   type(device_ranges_t), intent(inout) :: ranges !< Arrays.
 
-   key = 0
-   if (allocated(c%points)) then
-      if (size(c%points) > 0) key = transfer(c_loc(c%points), key)
-   endif
-   endfunction host_key
+   if (allocated(self%points)) call ranges%add(c_loc(self%points), size(self%points), storage_size(self%points))
+   if (allocated(self%weight)) call ranges%add(c_loc(self%weight), size(self%weight), storage_size(self%weight))
+   if (allocated(self%normal)) call ranges%add(c_loc(self%normal), size(self%normal), storage_size(self%normal))
+   if (allocated(self%element)) call ranges%add(c_loc(self%element), size(self%element), storage_size(self%element))
+   if (allocated(self%patch)) call ranges%add(c_loc(self%patch), size(self%patch), storage_size(self%patch))
+   if (allocated(self%body)) call ranges%add(c_loc(self%body), size(self%body), storage_size(self%body))
+   if (allocated(self%lengths)) call ranges%add(c_loc(self%lengths), size(self%lengths), storage_size(self%lengths))
+   if (allocated(self%probe)) call ranges%add(c_loc(self%probe), size(self%probe), storage_size(self%probe))
+   if (allocated(self%visible)) call ranges%add(c_loc(self%visible), size(self%visible), storage_size(self%visible))
+   if (allocated(self%probe_cell)) call ranges%add(c_loc(self%probe_cell), size(self%probe_cell), storage_size(self%probe_cell))
+   if (allocated(self%sub_body)) call ranges%add(c_loc(self%sub_body), size(self%sub_body), storage_size(self%sub_body))
+   if (allocated(self%clearance)) call ranges%add(c_loc(self%clearance), size(self%clearance), storage_size(self%clearance))
+   if (allocated(self%second_body)) call ranges%add(c_loc(self%second_body), size(self%second_body), &
+      storage_size(self%second_body))
+   if (allocated(self%second_foot)) call ranges%add(c_loc(self%second_foot), size(self%second_foot), &
+      storage_size(self%second_foot))
+   endsubroutine samples_ranges
 
-   subroutine mark_resident(c)
-   !< Flag the arrays of `c` as mapped, keyed by the host address of points.
-   type(load_samples_t), intent(inout) :: c !< Samples.
+   subroutine mark_resident(self)
+   !< Flag the arrays of `self` as mapped, and record them (`fossil_device_map`, issue #130).
+   type(load_samples_t), intent(inout), target :: self   !< Object.
+   type(device_ranges_t) :: ranges !< Its arrays.
 
-   c%on_device = .true. ; c%device_key = host_key(c)
+   call samples_ranges(self, ranges)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
+   self%on_device = .true.
    endsubroutine mark_resident
 
-   logical function is_mapped(c)
-   !< The flag is set and the arrays are the ones mapped (not a copy of resident samples).
-   type(load_samples_t), intent(in) :: c !< Samples.
+   logical function is_mapped(self)
+   !< The flag is set and the mapping is current: not a copy, not overwritten since (issue #130).
+   type(load_samples_t), intent(in), target :: self !< Object.
 
    is_mapped = .false.
-   if (c%on_device) is_mapped = c%device_key == host_key(c)
+   if (self%on_device .and. allocated(self%points)) is_mapped = device_map_holds(c_loc(self%points), self%device_key)
    endfunction is_mapped
 
    integer(I4P) function mis_i1(a, b) result(k)

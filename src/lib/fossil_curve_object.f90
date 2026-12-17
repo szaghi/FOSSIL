@@ -26,7 +26,8 @@ module fossil_curve_object
 !<
 !< Exactness. Metrics are plain floating point. Nesting (and so orientation validity) uses the
 !< exact `orient2d_xy` crossing test, so every loop gets the same answer from every query.
-use fossil_device_map,         only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_record
+use fossil_device_map,         only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_box_query,          only : curve_box_contact_oac, curve_box_thin_oac, cell_bands, cell_components, BOX_NONE, &
                                      BOX_CUT, BOX_INSIDE, BOX_OUTSIDE
 use fossil_line_query,         only : curve_line_crossings_oac, line_crossing_before_2d
@@ -3132,7 +3133,7 @@ contains
    if (self%curv_built) then
       call ranges%add(c_loc(self%curv_k), size(self%curv_k), storage_size(self%curv_k))
    endif
-   call device_map_claim(ranges)
+   call device_map_claim(ranges, c_loc(self%device_key))
    !$acc enter data copyin(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
    !$acc&                  self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
    !$acc&                  self%bvh%len2, self%bvh%seg_id, self%next, self%u, self%v, self%pn_u, self%pn_v, &
@@ -3146,16 +3147,15 @@ contains
       !$acc enter data copyin(self%curv_k)
       self%curv_on_device = .true.
    endif
-   call device_map_record(ranges, self%device_key)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
    self%is_on_device = .true.
    endsubroutine enter_device
 
    subroutine exit_device(self)
    !< Release the device arrays mapped by `enter_device`. No-op if not mapped; on a copy of a mapped curve it only clears
    !< the flags (issue #130).
-   class(curve_object), intent(inout) :: self !< Curve.
+   class(curve_object), intent(inout), target :: self !< Curve.
 
-   if (.not. self%is_on_device) return
    if (self%get_is_on_device()) then
       !$acc exit data delete(self%bvh%lo_u, self%bvh%lo_v, self%bvh%hi_u, self%bvh%hi_v, self%bvh%left, self%bvh%right, &
       !$acc&                 self%bvh%first, self%bvh%last, self%bvh%a_u, self%bvh%a_v, self%bvh%d_u, self%bvh%d_v, &
@@ -3170,6 +3170,7 @@ contains
       endif
       call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%thin_on_device = .false. ; self%curv_on_device = .false. ; self%device_key = 0_I8P
    self%is_on_device = .false.
    endsubroutine exit_device

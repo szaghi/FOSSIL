@@ -73,8 +73,10 @@ module fossil_cut_cells_3d
 !< fractions (`edge_fractions_dev`: one thread per grid line, the crossings sorted as `surface%line_crossings`) and the
 !< prefix sums there; the candidates, the open cells and the slicing stay on the host; no moments, quadrature (the links
 !< since step 5, the labelled wall terms since #109 WP2 step 05).
-use, intrinsic :: iso_c_binding,   only : c_intptr_t, c_loc
+use, intrinsic :: iso_c_binding,   only : c_loc
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_aabb_node_object,   only : aabb_node_object
 use fossil_aabb_tree_object,   only : facet_distance_payload, AABB_TREE_SAH_BVH
 use fossil_box_predicates,     only : box_triangle_overlap
@@ -92,7 +94,7 @@ use fossil_line_query,         only : line_crossing_before, tri_line_hit_oac, bv
 use fossil_predicates,         only : orient2d_xy
 use fossil_rigid_pose,         only : rigid_pose_t, to_world
 use fossil_surface_stl_object, only : surface_stl_object, STATUS_OK, STATUS_INVALID_INPUT
-use penf,                      only : I4P, R8P
+use penf,                      only : I4P, I8P, R8P
 
 implicit none
 private
@@ -142,7 +144,7 @@ type :: cut_cells_3d_t
    !< deallocated). Every routine that writes a cut (`cut_cells_3d`, `cut_cells_3d_device`, `cut_cells_3d_sections`,
    !< `cut_coarsen_3d`) releases it first (`cut_cells_3d_reset`). A routine that reads one on the host needs
    !< `update_host` first. A copy `b = a` of a resident cut is not resident: the type-bound procedures recognise it
-   !< (`device_key`, the host address of alpha when mapped). Built without OpenACC the procedures only set the flag.
+   !< (`device_key`, its mapping in `fossil_device_map`). Built without OpenACC the procedures only set the flag.
    integer(I4P)              :: nx = 0_I4P, ny = 0_I4P, nz = 0_I4P !< Cells.
    real(R8P),    allocatable :: face_x(:,:,:)      !< Fluid fraction of the faces x = x_i [nx+1, ny, nz].
    real(R8P),    allocatable :: face_y(:,:,:)      !< Fluid fraction of the faces y = y_j [nx, ny+1, nz].
@@ -193,7 +195,7 @@ type :: cut_cells_3d_t
    real(R8P),    allocatable :: wall_quad_point(:,:) !< Its points [3, nw].
    real(R8P),    allocatable :: wall_quad_weight(:) !< Its weights.
    logical                   :: on_device = .false. !< The outputs are mapped on the device (issue #100 step 3c).
-   integer(c_intptr_t)       :: device_key = 0      !< Host address of alpha when mapped (a copy has another one).
+   integer(I8P)              :: device_key = 0      !< Its mapping in `fossil_device_map` (issue #130).
    contains
       procedure, pass(self) :: enter_device => cut3_enter_device !< Map the outputs to the device (copyin).
       procedure, pass(self) :: update_host  => cut3_update_host  !< Copy the mapped outputs back to the host.
@@ -250,7 +252,7 @@ type :: cut_walls_3d_t
    !< `enter_device` maps a host result, `update_host` brings the device values back, `exit_device` releases the device
    !< copies (call it before resident terms go out of scope or are deallocated). Every routine that writes the terms
    !< (`cut_cells_3d`, `cut_cells_3d_device`) releases them first (`cut_walls_reset`). A copy `b = a` of resident terms is
-   !< not resident: the type-bound procedures recognise it (`device_key`, the host address of cell_start when mapped).
+   !< not resident: the type-bound procedures recognise it (`device_key`, its mapping in `fossil_device_map`).
    !< Built without OpenACC the procedures only set the flag.
    integer(I4P)              :: n = 0_I4P          !< Terms.
    integer(I4P), allocatable :: cell_start(:)      !< Terms of cell c: cell_start(c) .. cell_start(c + 1) - 1 [nx ny nz + 1].
@@ -261,7 +263,7 @@ type :: cut_walls_3d_t
    real(R8P),    allocatable :: centroid(:,:)      !< Centroid (area-weighted fan centroids; the vertex mean if no area)
                                                    !< [3, n].
    logical                   :: on_device = .false. !< The arrays are mapped on the device (#109 WP2 step 05).
-   integer(c_intptr_t)       :: device_key = 0     !< Host address of cell_start when mapped (a copy has another one).
+   integer(I8P)              :: device_key = 0     !< Its mapping in `fossil_device_map` (issue #130).
    contains
       procedure, pass(self) :: enter_device => walls_enter_device !< Map the arrays to the device (copyin).
       procedure, pass(self) :: update_host  => walls_update_host  !< Copy the mapped arrays back to the host.
@@ -3475,7 +3477,7 @@ contains
    if (wiv) call link_inputs_reset(li)
    wl = present(walls)
    if (wl) call cut_walls_reset(walls)
-   if (cut%on_device) call cut%exit_device
+   call cut%exit_device
    call device_grid_check(surface, x, y, z, nx, ny, nz, st)
    if (present(status)) status = st
    call cut_cells_3d_reset(cut)
@@ -3944,26 +3946,72 @@ contains
    type(cut_cells_3d_t), intent(inout) :: cut   !< Cut cells.
    type(cut_cells_3d_t)                :: fresh !< Default.
 
-   if (cut%on_device) call cut%exit_device
+   call cut%exit_device
    cut = fresh
    endsubroutine cut_cells_3d_reset
 
-   function host_key(cut) result(key)
-   !< Host address of alpha (the key of a mapped cut; 0 if alpha is not allocated).
-   type(cut_cells_3d_t), intent(in), target :: cut !< Cut cells.
-   integer(c_intptr_t)                      :: key !< Address.
+   subroutine cut_ranges(self, ranges)
+   !< The arrays `enter_device` maps (every array of the data directives that is allocated; issue #130).
+   type(cut_cells_3d_t), intent(in), target :: self   !< Object.
+   type(device_ranges_t), intent(inout) :: ranges !< Arrays.
 
-   key = 0
-   if (allocated(cut%alpha)) then
-      if (size(cut%alpha) > 0) key = transfer(c_loc(cut%alpha), key)
-   endif
-   endfunction host_key
+   if (allocated(self%alpha)) call ranges%add(c_loc(self%alpha), size(self%alpha), storage_size(self%alpha))
+   if (allocated(self%face_x)) call ranges%add(c_loc(self%face_x), size(self%face_x), storage_size(self%face_x))
+   if (allocated(self%face_y)) call ranges%add(c_loc(self%face_y), size(self%face_y), storage_size(self%face_y))
+   if (allocated(self%face_z)) call ranges%add(c_loc(self%face_z), size(self%face_z), storage_size(self%face_z))
+   if (allocated(self%face_x_centroid)) call ranges%add(c_loc(self%face_x_centroid), size(self%face_x_centroid), &
+      storage_size(self%face_x_centroid))
+   if (allocated(self%face_y_centroid)) call ranges%add(c_loc(self%face_y_centroid), size(self%face_y_centroid), &
+      storage_size(self%face_y_centroid))
+   if (allocated(self%face_z_centroid)) call ranges%add(c_loc(self%face_z_centroid), size(self%face_z_centroid), &
+      storage_size(self%face_z_centroid))
+   if (allocated(self%face_x_pieces)) call ranges%add(c_loc(self%face_x_pieces), size(self%face_x_pieces), &
+      storage_size(self%face_x_pieces))
+   if (allocated(self%face_y_pieces)) call ranges%add(c_loc(self%face_y_pieces), size(self%face_y_pieces), &
+      storage_size(self%face_y_pieces))
+   if (allocated(self%face_z_pieces)) call ranges%add(c_loc(self%face_z_pieces), size(self%face_z_pieces), &
+      storage_size(self%face_z_pieces))
+   if (allocated(self%face_x_closed)) call ranges%add(c_loc(self%face_x_closed), size(self%face_x_closed), &
+      storage_size(self%face_x_closed))
+   if (allocated(self%face_y_closed)) call ranges%add(c_loc(self%face_y_closed), size(self%face_y_closed), &
+      storage_size(self%face_y_closed))
+   if (allocated(self%face_z_closed)) call ranges%add(c_loc(self%face_z_closed), size(self%face_z_closed), &
+      storage_size(self%face_z_closed))
+   if (allocated(self%centroid)) call ranges%add(c_loc(self%centroid), size(self%centroid), storage_size(self%centroid))
+   if (allocated(self%wet_area)) call ranges%add(c_loc(self%wet_area), size(self%wet_area), storage_size(self%wet_area))
+   if (allocated(self%wet_centroid)) call ranges%add(c_loc(self%wet_centroid), size(self%wet_centroid), &
+      storage_size(self%wet_centroid))
+   if (allocated(self%wet_normal)) call ranges%add(c_loc(self%wet_normal), size(self%wet_normal), storage_size(self%wet_normal))
+   if (allocated(self%closed)) call ranges%add(c_loc(self%closed), size(self%closed), storage_size(self%closed))
+   if (allocated(self%pieces)) call ranges%add(c_loc(self%pieces), size(self%pieces), storage_size(self%pieces))
+   if (allocated(self%first_piece)) call ranges%add(c_loc(self%first_piece), size(self%first_piece), &
+      storage_size(self%first_piece))
+   if (allocated(self%piece_cell)) call ranges%add(c_loc(self%piece_cell), size(self%piece_cell), storage_size(self%piece_cell))
+   if (allocated(self%piece_volume)) call ranges%add(c_loc(self%piece_volume), size(self%piece_volume), &
+      storage_size(self%piece_volume))
+   if (allocated(self%piece_centroid)) call ranges%add(c_loc(self%piece_centroid), size(self%piece_centroid), &
+      storage_size(self%piece_centroid))
+   if (allocated(self%piece_wet_area)) call ranges%add(c_loc(self%piece_wet_area), size(self%piece_wet_area), &
+      storage_size(self%piece_wet_area))
+   if (allocated(self%piece_wet_centroid)) call ranges%add(c_loc(self%piece_wet_centroid), size(self%piece_wet_centroid), &
+      storage_size(self%piece_wet_centroid))
+   if (allocated(self%piece_wet_normal)) call ranges%add(c_loc(self%piece_wet_normal), size(self%piece_wet_normal), &
+      storage_size(self%piece_wet_normal))
+   if (allocated(self%piece_face)) call ranges%add(c_loc(self%piece_face), size(self%piece_face), storage_size(self%piece_face))
+   if (allocated(self%node_in)) call ranges%add(c_loc(self%node_in), size(self%node_in), storage_size(self%node_in))
+   if (allocated(self%edge_x)) call ranges%add(c_loc(self%edge_x), size(self%edge_x), storage_size(self%edge_x))
+   if (allocated(self%edge_y)) call ranges%add(c_loc(self%edge_y), size(self%edge_y), storage_size(self%edge_y))
+   if (allocated(self%edge_z)) call ranges%add(c_loc(self%edge_z), size(self%edge_z), storage_size(self%edge_z))
+   endsubroutine cut_ranges
 
-   subroutine mark_resident(cut)
-   !< Flag the outputs of `cut` as mapped, keyed by the host address of alpha.
-   type(cut_cells_3d_t), intent(inout) :: cut !< Cut cells.
+   subroutine mark_resident(self)
+   !< Flag the arrays of `self` as mapped, and record them (`fossil_device_map`, issue #130).
+   type(cut_cells_3d_t), intent(inout), target :: self   !< Object.
+   type(device_ranges_t) :: ranges !< Its arrays.
 
-   cut%on_device = .true. ; cut%device_key = host_key(cut)
+   call cut_ranges(self, ranges)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
+   self%on_device = .true.
    endsubroutine mark_resident
 
    logical function is_alpha_only(self)
@@ -3974,11 +4022,11 @@ contains
    endfunction is_alpha_only
 
    logical function is_mapped(self)
-   !< The flag is set and the arrays are the ones mapped (not a copy of a resident cut).
-   type(cut_cells_3d_t), intent(in) :: self !< Cut cells.
+   !< The flag is set and the mapping is current: not a copy, not overwritten since (issue #130).
+   type(cut_cells_3d_t), intent(in), target :: self !< Object.
 
    is_mapped = .false.
-   if (self%on_device) is_mapped = self%device_key == host_key(self)
+   if (self%on_device .and. allocated(self%alpha)) is_mapped = device_map_holds(c_loc(self%alpha), self%device_key)
    endfunction is_mapped
 
    subroutine cut3_enter_device(self)
@@ -3986,10 +4034,13 @@ contains
    !< Member arrays only, never `self` (#20); the edge fractions if allocated; alpha alone of an alpha-only cut. No-op if
    !< already mapped or without outputs (a status error, a default cut, the faces of `cut_cells_3d_sections` only). A copy
    !< of a resident cut is mapped as a new cut.
-   class(cut_cells_3d_t), intent(inout) :: self !< Cut cells.
+   class(cut_cells_3d_t), intent(inout), target :: self !< Cut cells.
+   type(device_ranges_t) :: ranges !< The arrays to map.
 
    if (is_mapped(self)) return
    self%on_device = .false. ; self%device_key = 0
+   call cut_ranges(self, ranges)
+   call device_map_claim(ranges, c_loc(self%device_key)) ! old mappings of this memory (issue #130)
    if (is_alpha_only(self)) then
       !$acc enter data copyin(self%alpha)
       call mark_resident(self)
@@ -4038,9 +4089,8 @@ contains
    subroutine cut3_exit_device(self)
    !< Release the device copies of the outputs (issue #100 step 3c); the host arrays are kept as they are (call
    !< `update_host` first to keep the device values). No-op if not mapped; a copy of a resident cut only drops the flag.
-   class(cut_cells_3d_t), intent(inout) :: self !< Cut cells.
+   class(cut_cells_3d_t), intent(inout), target :: self !< Cut cells.
 
-   if (.not. self%on_device) return
    if (is_mapped(self) .and. is_alpha_only(self)) then
       !$acc exit data delete(self%alpha)
    elseif (is_mapped(self)) then
@@ -4054,6 +4104,8 @@ contains
          !$acc exit data delete(self%edge_x, self%edge_y, self%edge_z)
       endif
    endif
+   if (is_mapped(self)) call device_map_drop(self%device_key)
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%on_device = .false. ; self%device_key = 0
    endsubroutine cut3_exit_device
 
@@ -4070,9 +4122,7 @@ contains
    walls%n = nwt
    call move_alloc(wcs, walls%cell_start) ; call move_alloc(wpc, walls%piece) ; call move_alloc(wfc, walls%facet)
    call move_alloc(wav, walls%area) ; call move_alloc(wwa, walls%wet_area) ; call move_alloc(wcen, walls%centroid)
-   if (res) then
-      walls%on_device = .true. ; walls%device_key = walls_host_key(walls)
-   endif
+   if (res) call walls_mark_resident(walls)
    endsubroutine walls_take
 
    subroutine cut_walls_reset(walls)
@@ -4081,40 +4131,55 @@ contains
    type(cut_walls_3d_t), intent(inout) :: walls !< Wall terms.
    type(cut_walls_3d_t)                :: fresh !< Default.
 
-   if (walls%on_device) call walls%exit_device
+   call walls%exit_device
    walls = fresh
    endsubroutine cut_walls_reset
 
-   function walls_host_key(walls) result(key)
-   !< Host address of cell_start (the key of mapped wall terms; 0 if cell_start is not allocated).
-   type(cut_walls_3d_t), intent(in), target :: walls !< Wall terms.
-   integer(c_intptr_t)                      :: key   !< Address.
+   subroutine walls_ranges(self, ranges)
+   !< The arrays `enter_device` maps (every array of the data directives that is allocated; issue #130).
+   type(cut_walls_3d_t), intent(in), target :: self   !< Object.
+   type(device_ranges_t), intent(inout) :: ranges !< Arrays.
 
-   key = 0
-   if (allocated(walls%cell_start)) then
-      if (size(walls%cell_start) > 0) key = transfer(c_loc(walls%cell_start), key)
-   endif
-   endfunction walls_host_key
+   if (allocated(self%cell_start)) call ranges%add(c_loc(self%cell_start), size(self%cell_start), storage_size(self%cell_start))
+   if (allocated(self%piece)) call ranges%add(c_loc(self%piece), size(self%piece), storage_size(self%piece))
+   if (allocated(self%facet)) call ranges%add(c_loc(self%facet), size(self%facet), storage_size(self%facet))
+   if (allocated(self%area)) call ranges%add(c_loc(self%area), size(self%area), storage_size(self%area))
+   if (allocated(self%wet_area)) call ranges%add(c_loc(self%wet_area), size(self%wet_area), storage_size(self%wet_area))
+   if (allocated(self%centroid)) call ranges%add(c_loc(self%centroid), size(self%centroid), storage_size(self%centroid))
+   endsubroutine walls_ranges
+
+   subroutine walls_mark_resident(self)
+   !< Flag the arrays of `self` as mapped, and record them (`fossil_device_map`, issue #130).
+   type(cut_walls_3d_t), intent(inout), target :: self   !< Object.
+   type(device_ranges_t) :: ranges !< Its arrays.
+
+   call walls_ranges(self, ranges)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
+   self%on_device = .true.
+   endsubroutine walls_mark_resident
 
    logical function walls_is_mapped(self)
-   !< The flag is set and the arrays are the ones mapped (not a copy of resident terms).
-   type(cut_walls_3d_t), intent(in) :: self !< Wall terms.
+   !< The flag is set and the mapping is current: not a copy, not overwritten since (issue #130).
+   type(cut_walls_3d_t), intent(in), target :: self !< Object.
 
    walls_is_mapped = .false.
-   if (self%on_device) walls_is_mapped = self%device_key == walls_host_key(self)
+   if (self%on_device .and. allocated(self%cell_start)) walls_is_mapped = device_map_holds(c_loc(self%cell_start), self%device_key)
    endfunction walls_is_mapped
 
    subroutine walls_enter_device(self)
    !< Map the arrays of host wall terms to the device (copyin; #109 WP2 step 05). Member arrays only, never `self` (#20).
    !< No-op if already mapped or without terms (cell_start unallocated). A copy of resident terms is mapped as new terms.
-   class(cut_walls_3d_t), intent(inout) :: self !< Wall terms.
+   class(cut_walls_3d_t), intent(inout), target :: self !< Wall terms.
+   type(device_ranges_t) :: ranges !< The arrays to map.
 
    if (walls_is_mapped(self)) return
    self%on_device = .false. ; self%device_key = 0
    if (.not. (allocated(self%cell_start) .and. allocated(self%piece) .and. allocated(self%facet) .and. &
               allocated(self%area) .and. allocated(self%wet_area) .and. allocated(self%centroid))) return
+   call walls_ranges(self, ranges)
+   call device_map_claim(ranges, c_loc(self%device_key)) ! old mappings of this memory (issue #130)
    !$acc enter data copyin(self%cell_start, self%piece, self%facet, self%area, self%wet_area, self%centroid)
-   self%on_device = .true. ; self%device_key = walls_host_key(self)
+   call walls_mark_resident(self)
    endsubroutine walls_enter_device
 
    subroutine walls_update_host(self)
@@ -4135,12 +4200,13 @@ contains
    subroutine walls_exit_device(self)
    !< Release the device copies (#109 WP2 step 05); the host arrays are kept as they are (call `update_host` first to keep
    !< the device values). No-op if not mapped; a copy of resident terms only drops the flag.
-   class(cut_walls_3d_t), intent(inout) :: self !< Wall terms.
+   class(cut_walls_3d_t), intent(inout), target :: self !< Wall terms.
 
-   if (.not. self%on_device) return
    if (walls_is_mapped(self)) then
       !$acc exit data delete(self%cell_start, self%piece, self%facet, self%area, self%wet_area, self%centroid)
+      call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%on_device = .false. ; self%device_key = 0
    endsubroutine walls_exit_device
 

@@ -134,7 +134,7 @@ contains
    if (present(status)) status = STATUS_OK
    if (present(overlap)) overlap = .false.
    if (present(contacts)) contacts = 0_I4P
-   if (merged%get_is_on_device()) call merged%exit_device
+   call merged%exit_device
    ns = size(surfaces, kind=I4P)
    if (ns < 1_I4P .or. size(poses, kind=I4P) /= ns) then
       merged = empty
@@ -199,7 +199,7 @@ contains
    if (present(status)) status = STATUS_OK
    if (present(overlap)) overlap = .false.
    if (present(contacts)) contacts = 0_I4P
-   if (merged%get_is_on_device()) call merged%exit_device
+   call merged%exit_device
    nc = size(curves, kind=I4P)
    st = STATUS_OK
    if (nc < 1_I4P .or. size(poses, kind=I4P) /= nc) then
@@ -923,7 +923,7 @@ contains
          call cut_one(m, walls)
       elseif (present(piece_bodies)) then
          call cut_one(m, lw)
-         if (lw%on_device) call lw%exit_device
+         call lw%exit_device
       else
          call cut_one(m)
       endif

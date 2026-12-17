@@ -577,9 +577,15 @@ and mapping the arrays again) measured the same, so the arrays are mapped afresh
   - After `a = r`, with `a` mapped, `a` is no longer mapped:
     `call a%enter_device` maps its new arrays. Up to v3.5.0 the device could
     go on answering for the old ones, with no message.
-  - Call `exit_device` before overwriting a mapped surface all the same: its
-    old arrays stay in device memory otherwise, until a later mapping takes
-    their host addresses.
+  - Call `exit_device` before overwriting or destroying a mapped surface, or
+    `enter_device` (or `exit_device`) on it right after. Until then its old
+    arrays stay on the device although their host memory is free: an array
+    of another device call that lands in that memory is found present, is
+    not copied, and that call computes with old data.
+  - The same holds for the curves, the
+    [curvilinear blocks](/guide/advanced/curvilinear-blocks), and the results
+    left on the device by `resident=.true.` or `enter_device` (cut cells,
+    links, wall terms, closure tables, load samples).
 - **`destroy` does not release the device copy** (see
   [Release](#release)).
 - **Bounded tree depth.** The traversal uses a fixed stack of 128 entries

@@ -9,7 +9,8 @@ use fossil_aabb_tree_object, only : aabb_tree_object, AABB_TREE_OCTREE, AABB_TRE
                                     wn_node_t, bvh_winding_number_oac
 use fossil_aabb_node_object, only : aabb_node_object, bvh_left_child_oac, bvh_right_child_oac, bvh_payload_first_oac, &
                                     bvh_payload_count_oac, bvh_box_distance_sq_oac
-use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_record
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_facet_object, only : facet_object, pnormal_payload_t,                               &
                                 pnormal_x_oac, pnormal_y_oac, pnormal_z_oac,                   &
                                 triangle_point_distance
@@ -4034,7 +4035,7 @@ contains
       call ranges%add(c_loc(self%curv_d), size(self%curv_d), storage_size(self%curv_d))
       call ranges%add(c_loc(self%curv_vid), size(self%curv_vid), storage_size(self%curv_vid))
    endif
-   call device_map_claim(ranges)
+   call device_map_claim(ranges, c_loc(self%device_key))
    !$acc enter data copyin(self%aabb%node, self%aabb%payload, self%pnormal_payload, self%wn_payload, self%body_payload, &
    !$acc&                  self%tri_vertices)
    if (self%features_built) then                 ! the feature-edge tree, if built (issue #61)
@@ -4049,7 +4050,7 @@ contains
       !$acc enter data copyin(self%curv_k, self%curv_d, self%curv_vid)
       self%curvature_on_device = .true.
    endif
-   call device_map_record(ranges, self%device_key)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
    self%is_on_device = .true.
    endsubroutine enter_device
 
@@ -4061,9 +4062,7 @@ contains
    !< hold `!$acc exit data`, see its @warning): the caller must call it before
    !< the surface is destroyed or goes out of scope; `analyze` calls it. On a copy
    !< of a mapped surface it only clears the flags (issue #130).
-   class(surface_stl_object), intent(inout) :: self !< File STL.
-
-   if (.not. self%is_on_device) return
+   class(surface_stl_object), intent(inout), target :: self !< File STL.
 
    if (self%get_is_on_device()) then
       !$acc exit data delete(self%aabb%node, self%aabb%payload, self%pnormal_payload, self%wn_payload, self%body_payload, &
@@ -4079,6 +4078,7 @@ contains
       endif
       call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%features_on_device = .false. ; self%thin_on_device = .false. ; self%curvature_on_device = .false.
    self%device_key = 0_I8P
    self%is_on_device = .false.

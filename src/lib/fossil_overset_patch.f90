@@ -200,7 +200,7 @@ contains
    character(len=:), allocatable :: bname                 !< Record name.
    integer(I4P) :: st, nf, nseg, f, k, s, nl, nv, p, q, cnt, defect !< Work.
 
-   if (patch%cut%on_device) call patch%cut%exit_device
+   call patch%cut%exit_device
    patch = fresh
    st = OVERSET_PATCH_OK
    bname = 'overlap' ; if (present(boundary_name)) bname = boundary_name
@@ -839,7 +839,7 @@ contains
    integer(I4P) :: st, nf, nt, f, k, m, n2, tid(2), s   !< Work.
    logical      :: good                                 !< Check.
 
-   if (patch%cut%on_device) call patch%cut%exit_device
+   call patch%cut%exit_device
    patch = fresh
    st = OVERSET_PATCH_OK
    bname = 'overlap' ; if (present(boundary_name)) bname = boundary_name

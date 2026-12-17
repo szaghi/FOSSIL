@@ -30,7 +30,7 @@ modes = shared-gnu static-gnu shared-gnu-debug static-gnu-debug
         shared-intel static-intel shared-intel-debug static-intel-debug
         tests-gnu tests-gnu-debug tests-gnu-openmp validation-gnu
         tests-intel tests-intel-debug
-        static-nvidia tests-nvidia tests-nvidia-curve tests-nvidia-chain
+        static-nvidia tests-nvidia tests-nvidia-curve tests-nvidia-chain tests-nvidia-copies
 
 # Variable sets. The nvidia modes (static-nvidia / tests-nvidia, issue #20
 # Step 0) need nvfortran and a GPU compute-capability target ($NVF_CC). They
@@ -222,6 +222,15 @@ build_dir = ./exe/
 # CUDA_VISIBLE_DEVICES=1 ./exe/fossil_val_device_chain (the gate, 7-10 min: 32^3, 64^3, 256^2); add `full` for the
 # step-0 table (128^3 and 1024^2 too, about 35 min before the map stage).
 target    = src/tests/validation/fossil_val_device_chain.f90
+template  = template-static-nvidia
+build_dir = ./exe/
+
+[tests-nvidia-copies]
+# Assignments into device-mapped results (issue #130): builds fossil_test_resident_copies only (cut cells, links, wall
+# terms, closure table, load samples). gfortran checks its flags in the suite; only here are its values tested, because
+# nothing is mapped without OpenACC. The surfaces, curves and blocks are in the two benches (`copies` lines).
+# Manual, like tests-nvidia (clean build, local_nvf varset): CUDA_VISIBLE_DEVICES=1 ./exe/fossil_test_resident_copies.
+target    = src/tests/fossil_test_resident_copies.f90
 template  = template-static-nvidia
 build_dir = ./exe/
 

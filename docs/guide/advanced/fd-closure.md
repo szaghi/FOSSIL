@@ -237,8 +237,9 @@ its vertex velocities on it; the costs are in the [device page](/guide/advanced/
 The resident pattern is the cut cells': `update_host` copies the table back (the arrays stay mapped), `exit_device`
 releases the device copies, `enter_device` maps a host table; `ib_closure_reset` releases and resets. Every call
 that writes a table takes it `intent(inout)` and releases it first. A copy `b = a` of a resident table is not mapped:
-`device_key` (the host address of `points`) tells, and `update_host` on the copy warns and drops the flag. Call
-`exit_device` (or `ib_closure_reset`) before a resident table goes out of scope.
+`update_host` on it warns and drops the flag, `enter_device` maps it as a new table. Call `exit_device` (or
+`ib_closure_reset`) before a resident table goes out of scope or is overwritten by a plain assignment
+([assignments](/guide/advanced/device-distance#known-limitations)).
 
 How long a table takes (`FOSSIL_CLOSURE_TIMING=N fossil_test_distance_bench`, `fossil_test_curve_bench`; reach 3, three
 probes, curvature, ILW; best of 5 after a warm-up, each path timed in a row; nvfortran 26.9 `-O2 -gpu=nofma`, one

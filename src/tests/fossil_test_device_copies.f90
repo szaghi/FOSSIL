@@ -12,24 +12,26 @@
 !< moved; 6 rebuilt while mapped (`analyze`, `adopt_loops`); 7 the curvature built on a copy; 8 a saved copy of an object
 !< that left the device. For the curvilinear blocks (3-D and 2-D): a copy, and a block overwritten by one of the same size,
 !< a larger and a smaller one, restored from a copy saved before a remapping, and rebuilt; the points located on the device
-!< against the host.
+!< against the host. At the end every object has left the device, and no array of an overwritten one is still recorded.
 program fossil_test_device_copies
 
 use fossil, only : surface_stl_object, curve_object, curvilinear_block_t, curvilinear_block_2d_t, facet_object, &
                    rigid_pose_t, rigid_pose_2d_t, pose_from_axis_angle, pose_2d, STATUS_OK, STATUS_INVALID_INPUT
+use fossil_device_map, only : device_map_size
 use penf,   only : I4P, R8P
 use vecfor, only : vector_R8P
 
 implicit none
 
 integer(I4P), parameter :: NP = 50_I4P !< Query points.
-logical                 :: ok(4)       !< Surface, curve, block 3-D, block 2-D.
+logical                 :: ok(5)       !< Surface, curve, block 3-D, block 2-D, nothing left mapped.
 
 call surfaces(ok(1))
 call curves(ok(2))
 call blocks_3d(ok(3))
 call blocks_2d(ok(4))
-print '(A,4L2)', 'surface, curve, block 3-D, block 2-D: ', ok
+ok(5) = device_map_size() == 0_I4P ! every object released: also what the overwritten ones had left
+print '(A,5L2)', 'surface, curve, block 3-D, block 2-D, nothing left mapped: ', ok
 print '(A,L1)', 'Are all tests passed? ', all(ok)
 if (.not. all(ok)) error stop 1
 

@@ -46,6 +46,8 @@ module fossil_fd_closure
 !< stages. `resident=.true.` (implies the device path) leaves the table mapped: the resident pattern of the cut cells
 !< (`on_device`, `device_key`, `enter_device` / `update_host` / `exit_device`; `ib_closure_reset`; every writer takes the
 !< table intent(inout) and releases it first). Built without OpenACC the device loops run on the host in order.
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_aabb_node_object,   only : aabb_node_object, bvh_bmin_x_oac, bvh_bmin_y_oac, bvh_bmin_z_oac, bvh_bmax_x_oac, &
                                       bvh_bmax_y_oac, bvh_bmax_z_oac, bvh_left_child_oac, bvh_right_child_oac, &
                                       bvh_payload_first_oac, bvh_payload_count_oac, bvh_node_refit_oac
@@ -62,9 +64,9 @@ use fossil_rigid_pose,         only : rigid_pose_t, rigid_pose_2d_t
 use fossil_segment_visibility, only : bvh_segment_blocked_oac
 use fossil_shape_operator,     only : foot_principal_oac
 use fossil_surface_stl_object, only : surface_stl_object, STATUS_OK, STATUS_INVALID_INPUT
-use iso_c_binding,             only : c_intptr_t, c_loc
+use iso_c_binding,             only : c_loc
 use iso_fortran_env,           only : stderr => error_unit, int64
-use penf,                      only : I4P, R8P
+use penf,                      only : I4P, I8P, R8P
 use vecfor,                    only : vector_R8P
 
 implicit none
@@ -129,7 +131,7 @@ type :: ib_closure_t
    logical,      allocatable :: overlap(:)             !< The ghost point lies inside two or more surfaces [n].
    integer(I4P), allocatable :: ilw_body(:,:)          !< Surface of the ILW crossing [2 dims, n] (0: none).
    logical                   :: on_device = .false.    !< The arrays are mapped on the device (resident).
-   integer(c_intptr_t)       :: device_key = 0         !< Host address of points when mapped (a copy has another one).
+   integer(I8P)              :: device_key = 0         !< Its mapping in `fossil_device_map` (issue #130).
    contains
       procedure, pass(self) :: enter_device !< Map the table to the device (copyin).
       procedure, pass(self) :: update_host  !< Copy the mapped table back to the host.
@@ -528,7 +530,7 @@ contains
    type(ib_closure_t), intent(inout) :: closure !< Table.
    type(ib_closure_t)                :: fresh   !< Default.
 
-   if (closure%on_device) call closure%exit_device
+   call closure%exit_device
    closure = fresh
    endsubroutine ib_closure_reset
 
@@ -566,7 +568,8 @@ contains
    subroutine enter_device(self)
    !< Map a host table to the device (copyin). Member arrays only, never `self` (#20). No-op if already mapped or if there
    !< is no ghost; a copy of a resident table is mapped as a new table.
-   class(ib_closure_t), intent(inout) :: self !< Table.
+   class(ib_closure_t), intent(inout), target :: self !< Table.
+   type(device_ranges_t) :: ranges !< The arrays to map.
    logical :: ga, gb, gc, gv, gi, gk          !< Non-empty groups.
    logical :: gs, gsi                         !< Non-empty bodies groups.
 
@@ -574,6 +577,8 @@ contains
    self%on_device = .false. ; self%device_key = 0
    if (self%n < 1_I4P .or. .not. allocated(self%points)) return
    call groups(self, ga, gb, gc, gv, gi, gk)
+   call closure_ranges(self, ranges)
+   call device_map_claim(ranges, c_loc(self%device_key)) ! old mappings of this memory (issue #130)
    !$acc enter data copyin(self%ijk, self%points, self%mask, self%steps, self%distance, self%foot, self%normal, &
    !$acc&                  self%element, self%feature, self%body, self%patch) if(ga)
    !$acc enter data copyin(self%lengths, self%probe, self%visible, self%probe_cell) if(gb)
@@ -618,11 +623,10 @@ contains
    subroutine exit_device(self)
    !< Release the device copies; the host arrays are kept as they are (call `update_host` first to keep the device
    !< values). No-op if not mapped; a copy of a resident table only drops the flag.
-   class(ib_closure_t), intent(inout) :: self !< Table.
+   class(ib_closure_t), intent(inout), target :: self !< Table.
    logical :: ga, gb, gc, gv, gi, gk          !< Non-empty groups.
    logical :: gs, gsi                         !< Non-empty bodies groups.
 
-   if (.not. self%on_device) return
    if (is_mapped(self)) then
       call groups(self, ga, gb, gc, gv, gi, gk)
       !$acc exit data delete(self%ijk, self%points, self%mask, self%steps, self%distance, self%foot, self%normal, &
@@ -636,7 +640,9 @@ contains
       !$acc exit data delete(self%sub_body, self%clearance, self%second_body, self%second_foot, self%shared, &
       !$acc&                 self%overlap) if(gs)
       !$acc exit data delete(self%ilw_body) if(gsi)
+      call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%on_device = .false. ; self%device_key = 0
    endsubroutine exit_device
 
@@ -2919,30 +2925,63 @@ contains
    gsi = gs .and. c%with_ilw
    endsubroutine groups_bodies
 
-   function host_key(c) result(key)
-   !< Host address of points (the key of a mapped table; 0 if points is not allocated or empty).
-   type(ib_closure_t), intent(in), target :: c   !< Table.
-   integer(c_intptr_t)                    :: key !< Address.
+   subroutine closure_ranges(self, ranges)
+   !< The arrays `enter_device` maps (every array of the data directives that is allocated; issue #130).
+   type(ib_closure_t), intent(in), target :: self   !< Object.
+   type(device_ranges_t), intent(inout) :: ranges !< Arrays.
 
-   key = 0
-   if (allocated(c%points)) then
-      if (size(c%points) > 0) key = transfer(c_loc(c%points), key)
-   endif
-   endfunction host_key
+   if (allocated(self%ijk)) call ranges%add(c_loc(self%ijk), size(self%ijk), storage_size(self%ijk))
+   if (allocated(self%points)) call ranges%add(c_loc(self%points), size(self%points), storage_size(self%points))
+   if (allocated(self%mask)) call ranges%add(c_loc(self%mask), size(self%mask), storage_size(self%mask))
+   if (allocated(self%steps)) call ranges%add(c_loc(self%steps), size(self%steps), storage_size(self%steps))
+   if (allocated(self%distance)) call ranges%add(c_loc(self%distance), size(self%distance), storage_size(self%distance))
+   if (allocated(self%foot)) call ranges%add(c_loc(self%foot), size(self%foot), storage_size(self%foot))
+   if (allocated(self%normal)) call ranges%add(c_loc(self%normal), size(self%normal), storage_size(self%normal))
+   if (allocated(self%element)) call ranges%add(c_loc(self%element), size(self%element), storage_size(self%element))
+   if (allocated(self%feature)) call ranges%add(c_loc(self%feature), size(self%feature), storage_size(self%feature))
+   if (allocated(self%body)) call ranges%add(c_loc(self%body), size(self%body), storage_size(self%body))
+   if (allocated(self%patch)) call ranges%add(c_loc(self%patch), size(self%patch), storage_size(self%patch))
+   if (allocated(self%lengths)) call ranges%add(c_loc(self%lengths), size(self%lengths), storage_size(self%lengths))
+   if (allocated(self%probe)) call ranges%add(c_loc(self%probe), size(self%probe), storage_size(self%probe))
+   if (allocated(self%visible)) call ranges%add(c_loc(self%visible), size(self%visible), storage_size(self%visible))
+   if (allocated(self%probe_cell)) call ranges%add(c_loc(self%probe_cell), size(self%probe_cell), storage_size(self%probe_cell))
+   if (allocated(self%kappa)) call ranges%add(c_loc(self%kappa), size(self%kappa), storage_size(self%kappa))
+   if (allocated(self%direction)) call ranges%add(c_loc(self%direction), size(self%direction), storage_size(self%direction))
+   if (allocated(self%velocity)) call ranges%add(c_loc(self%velocity), size(self%velocity), storage_size(self%velocity))
+   if (allocated(self%ilw_t)) call ranges%add(c_loc(self%ilw_t), size(self%ilw_t), storage_size(self%ilw_t))
+   if (allocated(self%ilw_element)) call ranges%add(c_loc(self%ilw_element), size(self%ilw_element), &
+      storage_size(self%ilw_element))
+   if (allocated(self%ilw_normal)) call ranges%add(c_loc(self%ilw_normal), size(self%ilw_normal), storage_size(self%ilw_normal))
+   if (allocated(self%ilw_kappa)) call ranges%add(c_loc(self%ilw_kappa), size(self%ilw_kappa), storage_size(self%ilw_kappa))
+   if (allocated(self%ilw_direction)) call ranges%add(c_loc(self%ilw_direction), size(self%ilw_direction), &
+      storage_size(self%ilw_direction))
+   if (allocated(self%sub_body)) call ranges%add(c_loc(self%sub_body), size(self%sub_body), storage_size(self%sub_body))
+   if (allocated(self%clearance)) call ranges%add(c_loc(self%clearance), size(self%clearance), storage_size(self%clearance))
+   if (allocated(self%second_body)) call ranges%add(c_loc(self%second_body), size(self%second_body), &
+      storage_size(self%second_body))
+   if (allocated(self%second_foot)) call ranges%add(c_loc(self%second_foot), size(self%second_foot), &
+      storage_size(self%second_foot))
+   if (allocated(self%shared)) call ranges%add(c_loc(self%shared), size(self%shared), storage_size(self%shared))
+   if (allocated(self%overlap)) call ranges%add(c_loc(self%overlap), size(self%overlap), storage_size(self%overlap))
+   if (allocated(self%ilw_body)) call ranges%add(c_loc(self%ilw_body), size(self%ilw_body), storage_size(self%ilw_body))
+   endsubroutine closure_ranges
 
-   subroutine mark_resident(c)
-   !< Flag the arrays of `c` as mapped, keyed by the host address of points.
-   type(ib_closure_t), intent(inout) :: c !< Table.
+   subroutine mark_resident(self)
+   !< Flag the arrays of `self` as mapped, and record them (`fossil_device_map`, issue #130).
+   type(ib_closure_t), intent(inout), target :: self   !< Object.
+   type(device_ranges_t) :: ranges !< Its arrays.
 
-   c%on_device = .true. ; c%device_key = host_key(c)
+   call closure_ranges(self, ranges)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
+   self%on_device = .true.
    endsubroutine mark_resident
 
-   logical function is_mapped(c)
-   !< The flag is set and the arrays are the ones mapped (not a copy of a resident table).
-   type(ib_closure_t), intent(in) :: c !< Table.
+   logical function is_mapped(self)
+   !< The flag is set and the mapping is current: not a copy, not overwritten since (issue #130).
+   type(ib_closure_t), intent(in), target :: self !< Object.
 
    is_mapped = .false.
-   if (c%on_device) is_mapped = c%device_key == host_key(c)
+   if (self%on_device .and. allocated(self%points)) is_mapped = device_map_holds(c_loc(self%points), self%device_key)
    endfunction is_mapped
 
    subroutine velocity_inputs(dims, st, linear_velocity, angular_velocity, centre, lv, av, c, wv)

@@ -36,10 +36,12 @@ module fossil_cut_graph
 !< (conservative mixing, Bezgin et al. 2023 §3.6): the pieces at the offsets o with o_a in {0, sign n_a}, o /= 0, reached
 !< by a monotone path; several in one cell: the largest. Weights beta_o ~ (prod_{a: o_a /= 0} |n_a|)^(2 / |supp o|)
 !< (after Hu et al. 2006, general knowledge: the cited weights are not in the literature base), normalised.
-use, intrinsic :: iso_c_binding,   only : c_intptr_t, c_loc
+use, intrinsic :: iso_c_binding,   only : c_loc
 use, intrinsic :: iso_fortran_env, only : stderr => error_unit
+use fossil_device_map, only : device_ranges_t, device_map_claim, device_map_drop, device_map_holds, device_map_purge, &
+   device_map_record
 use fossil_cut_cells_2d, only : cut_cells_2d_t, chunk_offsets_dev
-use penf,                only : I4P, R8P
+use penf,                only : I4P, I8P, R8P
 
 implicit none
 private
@@ -74,7 +76,7 @@ type :: cut_links_t
    !< releases the device copies (call it before resident links go out of scope or are deallocated). Every routine that
    !< writes links releases them first (`cut_links_reset`); a routine that reads them on the host (SRD, FRD, merge targets,
    !< the coarsening) needs `update_host` first. A copy `b = a` of resident links is not resident: the type-bound
-   !< procedures recognise it (`device_key`, the host address of start when mapped). Built without OpenACC the
+   !< procedures recognise it (`device_key`, its mapping in `fossil_device_map`). Built without OpenACC the
    !< procedures only set the flag.
    integer(I4P)              :: np = 0_I4P     !< Pieces.
    integer(I4P), allocatable :: start(:)       !< Links of piece p: start(p) .. start(p + 1) - 1 [np + 1].
@@ -83,7 +85,7 @@ type :: cut_links_t
    real(R8P),    allocatable :: area(:)        !< Shared fluid area (length in 2-D).
    integer(I4P)              :: unmatched = 0_I4P !< Fluid regions of a face that could not be matched to a piece.
    logical                   :: on_device = .false. !< The arrays are mapped on the device (issue #100 step 5).
-   integer(c_intptr_t)       :: device_key = 0  !< Host address of start when mapped (a copy has another one).
+   integer(I8P)              :: device_key = 0  !< Its mapping in `fossil_device_map` (issue #130).
    contains
       procedure, pass(self) :: enter_device => links_enter_device !< Map the arrays to the device (copyin).
       procedure, pass(self) :: update_host  => links_update_host  !< Copy the mapped arrays back to the host.
@@ -884,9 +886,7 @@ contains
 
    call move_alloc(st, links%start) ; call move_alloc(pc, links%piece) ; call move_alloc(fc, links%face)
    call move_alloc(ar, links%area)
-   if (res) then
-      links%on_device = .true. ; links%device_key = links_host_key(links)
-   endif
+   if (res) call links_mark_resident(links)
    endsubroutine links_take
 
    subroutine cut_links_reset(links)
@@ -895,40 +895,53 @@ contains
    type(cut_links_t), intent(inout) :: links !< Links.
    type(cut_links_t)                :: fresh !< Default.
 
-   if (links%on_device) call links%exit_device
+   call links%exit_device
    links = fresh
    endsubroutine cut_links_reset
 
-   function links_host_key(links) result(key)
-   !< Host address of start (the key of mapped links; 0 if start is not allocated).
-   type(cut_links_t), intent(in), target :: links !< Links.
-   integer(c_intptr_t)                   :: key   !< Address.
+   subroutine links_ranges(self, ranges)
+   !< The arrays `enter_device` maps (every array of the data directives that is allocated; issue #130).
+   type(cut_links_t), intent(in), target :: self   !< Object.
+   type(device_ranges_t), intent(inout) :: ranges !< Arrays.
 
-   key = 0
-   if (allocated(links%start)) then
-      if (size(links%start) > 0) key = transfer(c_loc(links%start), key)
-   endif
-   endfunction links_host_key
+   if (allocated(self%start)) call ranges%add(c_loc(self%start), size(self%start), storage_size(self%start))
+   if (allocated(self%piece)) call ranges%add(c_loc(self%piece), size(self%piece), storage_size(self%piece))
+   if (allocated(self%face)) call ranges%add(c_loc(self%face), size(self%face), storage_size(self%face))
+   if (allocated(self%area)) call ranges%add(c_loc(self%area), size(self%area), storage_size(self%area))
+   endsubroutine links_ranges
+
+   subroutine links_mark_resident(self)
+   !< Flag the arrays of `self` as mapped, and record them (`fossil_device_map`, issue #130).
+   type(cut_links_t), intent(inout), target :: self   !< Object.
+   type(device_ranges_t) :: ranges !< Its arrays.
+
+   call links_ranges(self, ranges)
+   call device_map_record(ranges, c_loc(self%device_key), self%device_key)
+   self%on_device = .true.
+   endsubroutine links_mark_resident
 
    logical function links_is_mapped(self)
-   !< The flag is set and the arrays are the ones mapped (not a copy of resident links).
-   type(cut_links_t), intent(in) :: self !< Links.
+   !< The flag is set and the mapping is current: not a copy, not overwritten since (issue #130).
+   type(cut_links_t), intent(in), target :: self !< Object.
 
    links_is_mapped = .false.
-   if (self%on_device) links_is_mapped = self%device_key == links_host_key(self)
+   if (self%on_device .and. allocated(self%start)) links_is_mapped = device_map_holds(c_loc(self%start), self%device_key)
    endfunction links_is_mapped
 
    subroutine links_enter_device(self)
    !< Map start, piece, face and area of host links to the device (copyin; issue #100 step 5). Member arrays only, never
    !< `self` (#20). No-op if already mapped or without links (start unallocated). A copy of resident links is mapped as
    !< new links.
-   class(cut_links_t), intent(inout) :: self !< Links.
+   class(cut_links_t), intent(inout), target :: self !< Links.
+   type(device_ranges_t) :: ranges !< The arrays to map.
 
    if (links_is_mapped(self)) return
    self%on_device = .false. ; self%device_key = 0
    if (.not. (allocated(self%start) .and. allocated(self%piece) .and. allocated(self%face) .and. allocated(self%area))) return
+   call links_ranges(self, ranges)
+   call device_map_claim(ranges, c_loc(self%device_key)) ! old mappings of this memory (issue #130)
    !$acc enter data copyin(self%start, self%piece, self%face, self%area)
-   self%on_device = .true. ; self%device_key = links_host_key(self)
+   call links_mark_resident(self)
    endsubroutine links_enter_device
 
    subroutine links_update_host(self)
@@ -949,12 +962,13 @@ contains
    subroutine links_exit_device(self)
    !< Release the device copies (issue #100 step 5); the host arrays are kept as they are (call `update_host` first to
    !< keep the device values). No-op if not mapped; a copy of resident links only drops the flag.
-   class(cut_links_t), intent(inout) :: self !< Links.
+   class(cut_links_t), intent(inout), target :: self !< Links.
 
-   if (.not. self%on_device) return
    if (links_is_mapped(self)) then
       !$acc exit data delete(self%start, self%piece, self%face, self%area)
+      call device_map_drop(self%device_key)
    endif
+   call device_map_purge(c_loc(self%device_key)) ! what the object left when overwritten while mapped (issue #130)
    self%on_device = .false. ; self%device_key = 0
    endsubroutine links_exit_device
 

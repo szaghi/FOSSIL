@@ -67,7 +67,8 @@ The two agree by construction: same kernels, and integer sums are exact in any o
 **Resident outputs.** With `resident=.true.` the outputs stay on the device:
 - the host arrays of `cut` are allocated but hold garbage until `cut%update_host`;
 - `cut%on_device` says so;
-- `cut%exit_device` releases them, and must be called before the cut goes out of scope or is deallocated.
+- `cut%exit_device` releases them, and must be called before the cut goes out of scope, is deallocated, or is
+  overwritten by a plain assignment ([assignments](/guide/advanced/device-distance#known-limitations)).
 
 `cut_cells`, `cut_cells_device` and `cut_coarsen_2d` release a resident cut they are given before overwriting it. A
 routine that reads a cut on the host (`cut_links_2d`, `cut_coarsen_2d`) needs `update_host` first. A copy `b = a` of

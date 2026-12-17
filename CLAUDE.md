@@ -71,10 +71,15 @@ Device-code rules (issue #20; see the comments in the named files):
 - What is mapped is recorded in `fossil_device_map` (issue #130): a unique key per mapping with the host address and size
   of each array. `get_is_on_device()` (surface, curve, blocks) is true only while the record has the object's key at its
   array's address, so a copy, an overwritten object and one restored from an older copy are not mapped; ask it, never the
-  flag `is_on_device`. `enter_device` first deletes the old mappings that overlap its arrays (`device_map_claim`, the C
-  runtime's `acc_delete` by recorded address: `enter data copyin` of a stale present array copies nothing, of a larger
-  one aborts). A new mapped array goes in three places: `ranges%add`, `enter data`, `exit data`. Test
-  `fossil_test_device_copies`.
+  flag `is_on_device`. The six resident types (2-D / 3-D cut, links, walls, closure, samples) do the same in their
+  `is_mapped` (`device_key` is the record's key, no longer an address). `enter_device` first deletes the old mappings
+  that overlap its arrays and every older mapping of the same object (owner = address of its `device_key`), by recorded
+  address (`device_map_claim`, the C runtime's `acc_delete`): `enter data copyin` of a stale present array copies
+  nothing, of a larger one aborts, and a leftover is found by any temporary that lands in the freed host memory (seen:
+  `copyin(qx)` of a block location). `exit_device` purges too, so call it unconditionally before writing a mapped object.
+  Left: an object overwritten or destroyed while mapped and then neither entered nor exited. A new mapped array goes in
+  three places: the `ranges` list, `enter data`, `exit data`. Tests `fossil_test_device_copies`,
+  `fossil_test_resident_copies` (`device_map_size() == 0` at the end: nothing left).
 - No `norm2` intrinsic in device code, and above all none of an array constructor: nvfortran 26.9's device
   `norm2([x, y])` returns 0 (`-O0` and `-O2`; `sum`/`maxval` of the same constructor are right), and the device
   `norm2` of an array is 1 ulp off the host's. Use an explicit replica (`norm2_xy` in `fossil_cut_cells_2d`).
@@ -112,6 +117,10 @@ the CPU, the device copied back and the device resident (the map column = the me
 call with `map=` and without, with their spread, `unresolved` when not above it; the map has no resident form). The default run is the gate (3-D 32³/64³, 2-D 256²; the map checked at every
 size, timed at 32³/256²; 7-10 min on GPU 1); `fossil_val_device_chain full` adds the step-0 sizes 128³ and 1024² and
 times the map everywhere (about 35 min before the map stage). Built with gfortran it is a validation program: the device routines run as host twins at 8³/48².
+
+The `tests-nvidia-copies` mode (issue #130) builds `src/tests/fossil_test_resident_copies.f90` only: assignments into the
+six device-mapped result types (pass criterion `Are all tests passed? T`, seconds); the surfaces, curves and blocks have
+their `copies` lines in the two benches (0).
 
 The NVIDIA modes compile with `-gpu=nofma -Mnofma` (`$CSTATIC_NV`): with FMA contraction the
 device lost host bit-exactness (1-ulp distances, sign and facet-id flips at near-ties); the device

@@ -14,8 +14,13 @@ module fossil_device_map
 !< - Before mapping, `device_map_claim` deletes the old mappings that overlap the arrays to map. They are stale: the
 !<   arrays own that memory now. The deletion goes by the recorded address and size, whatever is allocated there today.
 !<
-!< Not cleaned: the old mapping of an object overwritten, or destroyed, while mapped, as long as nothing mapped later takes
-!< its memory. It only holds device memory; `exit_device` first avoids it.
+!< - A mapping is recorded with its owner, the address of the object's key. An object overwritten while mapped leaves its
+!<   old arrays on the device: `device_map_claim` and `device_map_purge` (`enter_device`, `exit_device`) delete every older
+!<   mapping of the same owner.
+!<
+!< Not cleaned: the mapping of an object overwritten or destroyed while mapped, until that object is entered or exited. Its
+!< host memory is free, so a temporary array of a later device call can land there, be found present and not be copied:
+!< wrong answers again. Call `exit_device` before overwriting or destroying a mapped object, or `enter_device` right after.
 !<
 !< Built without OpenACC the record works the same, and nothing is mapped. Mapping and unmapping are serialised (OpenMP
 !< critical); they must not run while other threads query the same object, as before.
@@ -26,7 +31,7 @@ use penf,                        only : I4P, I8P
 implicit none
 private
 public :: device_ranges_t
-public :: device_map_claim, device_map_drop, device_map_holds, device_map_record
+public :: device_map_claim, device_map_drop, device_map_holds, device_map_purge, device_map_record, device_map_size
 
 type :: device_ranges_t
    !< The arrays of one mapping: host addresses and sizes.
@@ -42,6 +47,7 @@ integer(I4P)                      :: nr=0_I4P       !< Arrays recorded.
 integer(c_intptr_t), allocatable  :: r_first(:)     !< Their first bytes.
 integer(c_intptr_t), allocatable  :: r_last(:)      !< Their last bytes.
 integer(I8P),        allocatable  :: r_key(:)       !< Their mappings.
+integer(c_intptr_t), allocatable  :: r_owner(:)     !< Their objects.
 
 #ifdef _OPENACC
 interface
@@ -84,49 +90,56 @@ contains
    self%last(self%n) = a + int(elements, c_intptr_t) * (element_bits / 8) - 1_c_intptr_t
    endsubroutine add
 
-   subroutine device_map_claim(ranges)
-   !< Delete from the device, and from the record, every recorded array that overlaps one of `ranges`.
+   subroutine device_map_claim(ranges, owner)
+   !< Before an object is mapped: delete from the device, and from the record, every recorded array that overlaps one of
+   !< `ranges`, and every older mapping of the object.
    type(device_ranges_t), intent(in) :: ranges !< Arrays about to be mapped, not mapped now.
-   integer(I4P)                      :: i, k   !< Counters.
+   type(c_ptr),           intent(in) :: owner  !< Address of the object's key.
 
    !$omp critical (fossil_device_map)
-   k = 0_I4P
-   do i = 1, nr
-      if (any(r_first(i) <= ranges%last(1:ranges%n) .and. ranges%first(1:ranges%n) <= r_last(i))) then
-#ifdef _OPENACC
-         if (c_acc_is_present(r_first(i), int(r_last(i) - r_first(i) + 1, c_size_t)) /= 0) &
-            call c_acc_delete(r_first(i), int(r_last(i) - r_first(i) + 1, c_size_t))
-#endif
-         cycle
-      endif
-      k = k + 1_I4P
-      r_first(k) = r_first(i) ; r_last(k) = r_last(i) ; r_key(k) = r_key(i)
-   enddo
-   nr = k
+   call forget(ranges, owner, .true.)
    !$omp end critical (fossil_device_map)
    endsubroutine device_map_claim
 
-   subroutine device_map_record(ranges, key)
-   !< Record a new mapping of `ranges`, and give its key.
-   type(device_ranges_t), intent(in)  :: ranges !< Arrays just mapped.
-   integer(I8P),          intent(out) :: key    !< Key of the mapping (positive).
-   integer(c_intptr_t), allocatable   :: tmp(:) !< Work.
-   integer(I8P),        allocatable   :: keys(:) !< Work.
-   integer(I4P)                       :: m      !< New size.
+   subroutine device_map_purge(owner)
+   !< Delete from the device, and from the record, every mapping of an object that is not mapped now: what it left there when
+   !< it was overwritten.
+   type(c_ptr), intent(in) :: owner !< Address of the object's key.
+   type(device_ranges_t)   :: none  !< No arrays.
 
    !$omp critical (fossil_device_map)
-   if (.not. allocated(r_first)) allocate(r_first(64), r_last(64), r_key(64))
+   call forget(none, owner, .true.)
+   !$omp end critical (fossil_device_map)
+   endsubroutine device_map_purge
+
+   subroutine device_map_record(ranges, owner, key)
+   !< Record a new mapping of `ranges`, and give its key. Older records of the same memory are dropped (arrays moved from
+   !< one object to another with their mapping, `move_alloc`); any other older mapping of the object is deleted.
+   type(device_ranges_t), intent(in)  :: ranges  !< Arrays just mapped.
+   type(c_ptr),           intent(in)  :: owner   !< Address of the object's key.
+   integer(I8P),          intent(out) :: key     !< Key of the mapping (positive).
+   integer(c_intptr_t), allocatable   :: tmp(:)  !< Work.
+   integer(I8P),        allocatable   :: keys(:) !< Work.
+   integer(c_intptr_t)                :: o       !< Owner.
+   integer(I4P)                       :: m       !< New size.
+
+   !$omp critical (fossil_device_map)
+   call forget(ranges, owner, .false.)
+   if (.not. allocated(r_first)) allocate(r_first(64), r_last(64), r_key(64), r_owner(64))
    m = nr + ranges%n
    if (m > size(r_first)) then
       allocate(tmp(2 * m)) ; tmp(1:nr) = r_first(1:nr) ; call move_alloc(tmp, r_first)
       allocate(tmp(2 * m)) ; tmp(1:nr) = r_last(1:nr) ; call move_alloc(tmp, r_last)
+      allocate(tmp(2 * m)) ; tmp(1:nr) = r_owner(1:nr) ; call move_alloc(tmp, r_owner)
       allocate(keys(2 * m)) ; keys(1:nr) = r_key(1:nr) ; call move_alloc(keys, r_key)
    endif
    last_key = last_key + 1_I8P
    key = last_key
+   o = transfer(owner, o)
    r_first(nr + 1:m) = ranges%first(1:ranges%n)
    r_last(nr + 1:m) = ranges%last(1:ranges%n)
    r_key(nr + 1:m) = key
+   r_owner(nr + 1:m) = o
    nr = m
    !$omp end critical (fossil_device_map)
    endsubroutine device_map_record
@@ -141,7 +154,7 @@ contains
    do i = 1, nr
       if (r_key(i) == key) cycle
       k = k + 1_I4P
-      r_first(k) = r_first(i) ; r_last(k) = r_last(i) ; r_key(k) = r_key(i)
+      r_first(k) = r_first(i) ; r_last(k) = r_last(i) ; r_key(k) = r_key(i) ; r_owner(k) = r_owner(i)
    enddo
    nr = k
    !$omp end critical (fossil_device_map)
@@ -165,4 +178,42 @@ contains
       endif
    enddo
    endfunction device_map_holds
+
+   function device_map_size() result(n)
+   !< Number of arrays recorded: 0 when every mapped object has been released (a check for leaks).
+   integer(I4P) :: n !< Arrays.
+
+   n = nr
+   endfunction device_map_size
+
+   ! private
+   subroutine forget(ranges, owner, from_device)
+   !< Drop the recorded arrays that overlap one of `ranges`, deleting them from the device too if asked, and those of the
+   !< other mappings of `owner`, deleting them from the device.
+   type(device_ranges_t), intent(in) :: ranges      !< Arrays.
+   type(c_ptr),           intent(in) :: owner       !< Address of the object's key.
+   logical,               intent(in) :: from_device !< Delete the overlapping ones from the device.
+   integer(c_intptr_t)               :: o           !< Owner.
+   integer(I4P)                      :: i, k        !< Counters.
+   logical                           :: overlaps    !< The array overlaps one of `ranges`.
+
+   o = transfer(owner, o)
+   k = 0_I4P
+   do i = 1, nr
+      overlaps = .false.
+      if (ranges%n > 0_I4P) overlaps = any(r_first(i) <= ranges%last(1:ranges%n) .and. ranges%first(1:ranges%n) <= r_last(i))
+      if (overlaps .or. r_owner(i) == o) then
+#ifdef _OPENACC
+         if (from_device .or. .not. overlaps) then
+            if (c_acc_is_present(r_first(i), int(r_last(i) - r_first(i) + 1, c_size_t)) /= 0) &
+               call c_acc_delete(r_first(i), int(r_last(i) - r_first(i) + 1, c_size_t))
+         endif
+#endif
+         cycle
+      endif
+      k = k + 1_I4P
+      r_first(k) = r_first(i) ; r_last(k) = r_last(i) ; r_key(k) = r_key(i) ; r_owner(k) = r_owner(i)
+   enddo
+   nr = k
+   endsubroutine forget
 endmodule fossil_device_map
