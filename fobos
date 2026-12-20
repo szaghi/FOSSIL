@@ -31,7 +31,7 @@ modes = shared-gnu static-gnu shared-gnu-debug static-gnu-debug
         shared-intel static-intel shared-intel-debug static-intel-debug
         tests-gnu tests-gnu-debug tests-gnu-openmp validation-gnu
         tests-intel tests-intel-debug
-        static-nvidia tests-nvidia tests-nvidia-curve tests-nvidia-chain tests-nvidia-copies
+        static-nvidia tests-nvidia tests-nvidia-curve tests-nvidia-chain tests-nvidia-copies tests-nvidia-amos
 
 # Variable sets. The nvidia modes (static-nvidia / tests-nvidia, issue #20
 # Step 0) need nvfortran and a GPU compute-capability target ($NVF_CC). They
@@ -237,6 +237,14 @@ build_dir = ./exe/
 # nothing is mapped without OpenACC. The surfaces, curves and blocks are in the two benches (`copies` lines).
 # Manual, like tests-nvidia (clean build, local_nvf varset): CUDA_VISIBLE_DEVICES=1 ./exe/fossil_test_resident_copies.
 target    = src/tests/fossil_test_resident_copies.f90
+template  = template-static-nvidia
+build_dir = ./exe/
+
+[tests-nvidia-amos]
+# Multi-grid AMOS V&V and OpenACC GPU parity suite: builds fossil_val_amos for cc89 (local_nvf varset),
+# checking bitwise host-vs-device twin parity across FOSSIL's IB/cut-cell/load pipelines and fused OpenACC
+# device loops calling AMOS `!$acc routine seq` kernels (`amos_levelsets`, `amos_mms_ns_ib`, `amos_ode_bl`).
+target    = src/tests/validation/fossil_val_amos.f90
 template  = template-static-nvidia
 build_dir = ./exe/
 
