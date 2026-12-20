@@ -16,6 +16,7 @@ mode_nvidia = static-nvidia
 
 [dependencies]
 deps_dir   = src/third_party
+AMOS       = https://github.com/szaghi/AMOS :: branch=main
 BeFoR64    = https://github.com/szaghi/BeFoR64
 FACE       = https://github.com/szaghi/FACE
 FLAP       = https://github.com/szaghi/FLAP
@@ -68,7 +69,12 @@ $OPENMP_GNU  = -fopenmp
 $DEBUG_GNU   = -O0 -g3 -Warray-bounds -Wcharacter-truncation -Wline-truncation -Wimplicit-interface -Wimplicit-procedure -Wunderflow -fcheck=all -fmodule-private -ffree-line-length-132 -fimplicit-none -fbacktrace -fdump-core -finit-real=nan -std=f2018 -fall-intrinsics
 $DEBUG_INT   = -O0 -debug all -check all -warn all -extend-source 132 -traceback -gen-interfaces#-fpe-all=0 -fp-stack-check -fstack-protector-all -ftrapuv -no-ftz -std18
 $OPTIMIZE    = -O2
-$EXDIRS      = BeFoR64/src/tests/
+$EXDIRS      = AMOS/src/tests/
+               AMOS/src/third_party/
+               AMOS/docs/
+               AMOS/scripts/
+               AMOS/python/
+               BeFoR64/src/tests/
                FACE/src/tests/
                FLAP/src/tests/
                FoXy/src/tests/
@@ -400,7 +406,7 @@ rule_3 = fobis rule --ex delexe
 rule_4 = fobis build --mode tests-gnu-debug --coverage
 rule_5 = ./scripts/run_tests.sh
 rule_6 = ./scripts/check_test_budgets.sh
-rule_7 = rm -f exe/obj/befor64* exe/obj/face* exe/obj/flap* exe/obj/foxy* exe/obj/penf* exe/obj/stringifor* exe/obj/vecfor* exe/obj/vtk*
+rule_7 = rm -f exe/obj/amos* exe/obj/befor64* exe/obj/face* exe/obj/flap* exe/obj/foxy* exe/obj/penf* exe/obj/stringifor* exe/obj/vecfor* exe/obj/vtk*
 rule_8 = ./scripts/compute-coverage.sh
 
 [rule-makecoverage-analysis]
