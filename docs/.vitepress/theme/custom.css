@@ -214,3 +214,19 @@ button:focus-visible,
   line-height: 1.35;
   color: var(--vp-c-text-2);
 }
+
+/* Theme-switched light/dark V&V diagnostic figures */
+.dark .light-only {
+  display: none !important;
+}
+html:not(.dark) .dark-only {
+  display: none !important;
+}
+.vp-doc img.light-only,
+.vp-doc img.dark-only {
+  display: block;
+  margin: 1.2rem auto;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}

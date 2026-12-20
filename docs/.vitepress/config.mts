@@ -1,5 +1,13 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { withMermaid } from 'vitepress-plugin-mermaid'
-import apiSidebar from '../api/_sidebar.json'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const apiSidebarPath = resolve(__dirname, '../api/_sidebar.json')
+const apiSidebar = existsSync(apiSidebarPath)
+  ? JSON.parse(readFileSync(apiSidebarPath, 'utf-8'))
+  : []
 
 // one sidebar for every page but the API, in reading order: the "previous" and "next" links at the bottom of a page
 // follow it, so the documentation reads from the first page to the last
@@ -108,6 +116,37 @@ const docs = [
     ],
   },
   {
+    text: 'V&V: Executive Ledger',
+    collapsed: false,
+    items: [
+      { text: 'Executive Ledger & Orders', link: '/verification/' },
+      { text: 'Methodology & V&V Scope', link: '/verification/methodology' },
+    ],
+  },
+  {
+    text: 'V&V: AMOS Oracles',
+    collapsed: true,
+    items: [
+      { text: 'AMOS Suite Overview', link: '/verification/amos' },
+      { text: 'AM1 3-D Geometry, Cut-Cells & Closures', link: '/verification/amos-geometry-closure' },
+      { text: 'AM2 3-D Viscous/Heat IB Loads & Roache GCI', link: '/verification/amos-ib-loads' },
+    ],
+  },
+  {
+    text: 'V&V: Internal Suite',
+    collapsed: true,
+    items: [
+      { text: 'Internal Analytical & Validation Suite', link: '/verification/internal' },
+    ],
+  },
+  {
+    text: 'V&V: Contracts & Regression',
+    collapsed: true,
+    items: [
+      { text: 'Exact Predicates, Goldens, GPU & CI Gates', link: '/verification/contracts' },
+    ],
+  },
+  {
     text: 'Project',
     items: [
       { text: 'Changelog', link: '/guide/changelog' },
@@ -117,10 +156,14 @@ const docs = [
   },
 ]
 
-export default withMermaid({
+const config = withMermaid({
   title: 'FOSSIL',
   description: 'FOrtran Surfaces, Solids, Immersed boundaries and Level sets: the geometry of complex bodies for simulation codes, in pure Fortran.',
   base: '/FOSSIL/',
+  srcExclude: ['ford.md', '**/_tables/**'],
+  router: {
+    prefetchLinks: false,
+  },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/FOSSIL/favicon.svg' }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/FOSSIL/favicon-32.png' }],
@@ -167,6 +210,7 @@ export default withMermaid({
       { text: 'Tutorial', link: '/manual/tutorial/01-first-surface', activeMatch: '^/manual/(index|tutorial/)' },
       { text: 'Cookbook', link: '/manual/cookbook', activeMatch: '^/manual/cookbook' },
       { text: 'Reference', link: '/guide/features', activeMatch: '^/guide/(features|usage|advanced/|api/)' },
+      { text: 'V&V', link: '/verification/', activeMatch: '^/verification/' },
       { text: 'API', link: '/api/', activeMatch: '^/api/' },
       {
         text: 'Project',
@@ -180,6 +224,7 @@ export default withMermaid({
     sidebar: {
       '/guide/': docs,
       '/manual/': docs,
+      '/verification/': docs,
       '/api/': [
         {
           text: 'API Reference',
@@ -196,11 +241,25 @@ export default withMermaid({
   },
   mermaid: {},
   vite: {
-    build: {
+    // es2022: esbuild >=0.28 and mermaid 11.16+ reject vite 5's default es2020/safari14 target in both build and dev pre-bundling
+    esbuild: {
       target: 'es2022',
     },
     optimizeDeps: {
-      include: ['mermaid'],
+      include: ['mermaid', 'fastdom', 'cytoscape-fcose'],
+      esbuildOptions: {
+        target: 'es2022',
+      },
+    },
+    build: {
+      target: 'es2022',
     },
   },
 })
+
+// vitepress-plugin-mermaid 2.0.17 injects 'debug' into optimizeDeps.include, dropped by mermaid 11.16+
+if (config.vite?.optimizeDeps?.include) {
+  config.vite.optimizeDeps.include = config.vite.optimizeDeps.include.filter((d) => d !== 'debug')
+}
+
+export default config
