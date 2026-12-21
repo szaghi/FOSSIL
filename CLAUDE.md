@@ -84,6 +84,11 @@ Device-code rules (issue #20; see the comments in the named files):
   `norm2([x, y])` returns 0 (`-O0` and `-O2`; `sum`/`maxval` of the same constructor are right), and the device
   `norm2` of an array is 1 ulp off the host's. Use an explicit replica (`norm2_xy` in `fossil_cut_cells_2d`).
   Reproducers: issue #101, items 12 and 9a.
+- No array expression as the actual argument of an array dummy in device code (`f((pa - sm) / hm)`), and no whole
+  array assigned from one of its own elements (`a = a(1)`): nvfortran 26.9 makes each a device heap temporary, a
+  `malloc`/`free` per call on a heap that serialises its callers (szaghi/adam#184; an automatic array `t(n)` is a heap
+  array too). Evaluate the expression into a fixed-size local and pass that (`pa`, `pb` in `count_core` and
+  `add_curve`). ADAM's `src/tests/lint/check-device-heap-calls.sh <executable>` lists the heap calls of a device build.
 - Short sums: nvfortran 26.9 vectorizes the host copy of a floating-point sum of >= 4 terms in a routine seq procedure or
   a shared `if(dev)` loop (partial sums: host and device differ in the last bits; `-Kieee` does not help). Put
   `!pgi$r novector` in column 1 before such a procedure (`s2v_elements`, `s2v_vertices`, `links_resolve`) and check

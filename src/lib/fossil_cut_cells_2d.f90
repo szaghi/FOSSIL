@@ -1653,6 +1653,7 @@ contains
    real(R8P),    intent(out)   :: alpha, aperture(4), centroid(2), wet_length, wet_centroid(2), wet_normal(2) !< Measures.
    integer(I4P), intent(out)   :: npieces, nivc, nbdc    !< Counts.
    real(R8P)    :: area_c, len(4), flen(4), gs(3), sm(2), hm(2), lg(3), lw(4), lwn(2), sw5, sw6 !< Work.
+   real(R8P)    :: pa(2), pb(2) !< Scaled end points of a sub-interval (moments).
    integer(I4P) :: q, k, m, r, h, rr, ns, nsb, nxc, nh, nisl, nloopp, nt, ncs, s0, p1, pid, nfl !< Work.
    logical      :: state, ok !< Work.
 
@@ -1764,7 +1765,10 @@ contains
       call green(sa(:, k), sb(:, k), gs)
       r = find(k, s, par)
       acc(1:3, r) = acc(1:3, r) + gs
-      if (nm > 0_I4P) call segment_green_moments((sa(:, k) - sm) / hm, (sb(:, k) - sm) / hm, me, area_c, accm(:, r))
+      if (nm > 0_I4P) then ! scaled end points as locals: array expression actuals are device heap temporaries (nvfortran)
+         pa = (sa(:, k) - sm) / hm ; pb = (sb(:, k) - sm) / hm
+         call segment_green_moments(pa, pb, me, area_c, accm(:, r))
+      endif
    enddo
    ! the pieces (roots): cell sums in root order; every fluid sub-interval and every chain or loop piece lies in one
    alpha = 0._R8P ; centroid = 0._R8P
@@ -2686,13 +2690,17 @@ contains
    real(R8P),    intent(in)    :: sm(2), hm(2), area_c !< Cell centre, size, area.
    real(R8P),    intent(inout) :: cgm(nm), cwm(nm)  !< Chain moments.
    real(R8P) :: gg(3), d(2), l                      !< Work.
+   real(R8P) :: pa(2), pb(2)                        !< Scaled end points (moments).
 
    call green(pab(1:2), pab(3:4), gg)
    g = g + gg
    d = pab(3:4) - pab(1:2) ; l = norm2_xy(d(1), d(2))
    wl(1) = wl(1) + l ; wl(2:3) = wl(2:3) + l * 0.5_R8P * (pab(1:2) + pab(3:4))
    wnn = wnn + [d(2), -d(1)]
-   if (nm > 0_I4P) call curve_moments((pab(1:2) - sm) / hm, (pab(3:4) - sm) / hm, l, nm, me, area_c, cgm, cwm)
+   if (nm > 0_I4P) then ! scaled end points as locals: array expression actuals are device heap temporaries (nvfortran)
+      pa = (pab(1:2) - sm) / hm ; pb = (pab(3:4) - sm) / hm
+      call curve_moments(pa, pb, l, nm, me, area_c, cgm, cwm)
+   endif
    endsubroutine add_curve
 
    subroutine curve_moments(pa, pb, ln, nm, me, area_c, cgm, cwm)
